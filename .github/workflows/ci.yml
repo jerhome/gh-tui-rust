@@ -1,8 +1,13 @@
 name: CI
 
+# Push: main and work branches only (a branch with a PR is already checked by pull_request; tags are built by
+# release.yml). Documentation-only changes run nothing.
 on:
   push:
+    branches: [main, "wip-*"]
+    paths-ignore: ["**.md", "docs/**", "LICENSE"]
   pull_request:
+    paths-ignore: ["**.md", "docs/**", "LICENSE"]
 
 permissions:
   contents: read

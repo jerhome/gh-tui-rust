@@ -39,7 +39,6 @@ de l'utilisateur). PR d'essai : #12 fusionnée (README sans tableaux des touches
 - Prochaine fiche d'essai : numéro de PR à chaque étape où il change ; dire où apparaît chaque message.
 - Ensuite : 0.2 (commentaires sur une ligne du diff, `docs/roadmap.md`) ; rétro si l'utilisateur la demande.
 
-
 **2026-11-30** : décision de l'utilisateur : préparer la rc.2 d'abord, essai réel plus tard (peut-être sur la rc.2).
 f14cfaa (fusionné dans main) : `q` sans effet dans l'aide pendant Publishing (texte rendu après un échec) ; aide de
 la liste des repos selon la saisie (filtre, invite `o`) ; ADR 0003 amendée (§ 4, § 10) ; Q3 ouverte (aide globale

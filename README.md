@@ -59,95 +59,40 @@ everything `ghu` does.
 to your editor either (`GH_TOKEN` and `GITHUB_TOKEN` are removed from the editor's environment). A token GitHub
 refuses shows up as an error inside the TUI.
 
-## Screens and keys
+## Screens
 
-Screens form a stack: Repo list → Pull requests → PR detail → Diff, Comment or Review. `?` shows the keys of the
-current screen, `Esc` goes back, `q` quits, `Ctrl-C` quits from anywhere (also while typing a text, which is
-then lost). The footer shows `? help · q quit` and the last notice.
-
-Global keys:
-
-| Key | Action |
-|---|---|
-| `?` or `F1` | Toggle the help (`F1` also works while typing a text) |
-| `Esc` | Back / close the help |
-| `q` | Quit |
-| `Ctrl-C` | Quit |
+Screens form a stack: Repo list → Pull requests → PR detail → Diff, Comment or Review. The keys are not listed
+here: `?` (or `F1`) shows those of the current screen, `Esc` goes back, `q` quits, `Ctrl-C` quits from anywhere
+(also while typing a text, which is then lost). The footer shows `? help · q quit` and the last notice.
 
 ### Repo list
 
 Your repos (owner, collaborator, organization member) and your Pinned repos (pinned first). Markers: `[pinned]`,
 `[fork]`, `[private]`, `[archived]`. Archived repos are hidden until you press `a`.
 
-| Key | Action |
-|---|---|
-| `Enter` | Open the repo's PRs |
-| `Up` / `k`, `Down` / `j` | Previous / next repo |
-| `/` | Filter by name (`Enter` keeps the filter, `Esc` clears it) |
-| `a` | Show / hide archived repos |
-| `o` | Open `owner/name` (any repo you can read); it is pinned |
-| `u` | Unpin the selected repo |
-| `r` | Refresh |
-
 Pinned repos are kept in `<config dir>/ghu/pinned.toml`: `~/.config/ghu/` (or `$XDG_CONFIG_HOME/ghu/`) on
 Linux, `%APPDATA%\ghu\` on Windows, `~/Library/Application Support/ghu/` on macOS.
 
 ### Pull requests
 
-| Key | Action |
-|---|---|
-| `Enter` | Open the PR |
-| `Tab` | Open PRs ↔ closed and merged PRs |
-| `r` | Refresh |
-| `Up` / `k`, `Down` / `j` | Previous / next PR |
+The open PRs of the repo; `Tab` switches to the closed and merged ones.
 
 ### PR detail
 
 Title, state, branches, description (simple Markdown), current verdicts and the conversation. The line of actions
 says what you may do: nothing on a closed or merged PR or an archived repo, Comment only on your own PR.
 
-| Key | Action |
-|---|---|
-| `Up` / `k`, `Down` / `j` | Scroll |
-| `PgUp`, `PgDn` | Page up / down |
-| `r` | Refresh |
-| `d` | Diff |
-| `c` | Comment |
-| `a` | Approve (text optional) |
-| `x` | Request changes (text required) |
-
 ### Diff
 
 Changed files on the left, the unified diff of the selected file on the right (no line wrap).
-
-| Key | Action |
-|---|---|
-| `n`, `p` | Next / previous file |
-| `Up` / `k`, `Down` / `j` | Scroll |
-| `PgUp`, `PgDn` | Page up / down |
-| `Left` / `h`, `Right` / `l` | Scroll left / right |
-| `r` | Reload |
 
 ### Comment and Review
 
 You type the text in the screen, then review what will be published, then confirm. Nothing is sent before the
 confirmation. After a success, the PR detail comes back, reloaded.
 
-While typing, every key is text (`q` and `?` too) except `F1`, which opens the help of the typing screen (the text is kept); arrows, `Home`, `End`, `Backspace`, `Delete` and
-`Enter` (new line) edit the text, and pasting works.
-
-| Key | Action |
-|---|---|
-| `Ctrl-S` | Review the text, then publish |
-| `Ctrl-E` | Edit the text in `$VISUAL` / `$EDITOR` |
-| `Esc` | Cancel (press twice if there is text) |
-
-On the confirmation screen:
-
-| Key | Action |
-|---|---|
-| `y` / `Enter` | Publish |
-| `n` / `Esc` | Back to the text |
+While typing, every key is text (`q` and `?` too) except `F1`, which opens the help of the typing screen (the
+text is kept).
 
 If GitHub gives no clear answer (network error, 5xx), the message says the text may have been published anyway:
 press `Esc`, then `r` on the detail to check. A text that failed to publish is kept: open the Comment or the

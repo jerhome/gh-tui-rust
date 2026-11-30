@@ -589,3 +589,53 @@ async fn r_reloads_the_list() {
         .count();
     assert_eq!(loads, 2);
 }
+
+#[tokio::test]
+async fn the_help_opened_from_the_filter_lists_the_filter_keys() {
+    let mut app = Harness::start(filter_state()).await;
+    app.settle().await;
+    app.press(KeyCode::Char('/'));
+    app.type_text("no");
+    app.press(KeyCode::F(1));
+    let screen = app.screen();
+    assert!(screen.contains("Keep the filter"), "{screen}");
+    assert!(screen.contains("Clear and leave"), "{screen}");
+    assert!(screen.contains("Delete a character"), "{screen}");
+    assert!(!screen.contains("Open the repo's PRs"), "{screen}");
+    assert!(!screen.contains("Show/hide archived"), "{screen}");
+    app.press(KeyCode::Esc);
+    assert!(app.screen().contains("Filter: no"));
+}
+
+#[tokio::test]
+async fn after_the_filter_help_closes_enter_keeps_the_filter_and_the_normal_help_comes_back() {
+    let mut app = Harness::start(filter_state()).await;
+    app.settle().await;
+    app.press(KeyCode::Char('/'));
+    app.type_text("no");
+    app.press(KeyCode::F(1));
+    app.press(KeyCode::Esc);
+    app.press(KeyCode::Enter);
+    let screen = app.screen();
+    assert!(screen.contains("Filter: no"), "{screen}");
+    app.press(KeyCode::Char('?'));
+    let screen = app.screen();
+    assert!(screen.contains("Filter by name"), "{screen}");
+    assert!(screen.contains("Show/hide archived"), "{screen}");
+    assert!(!screen.contains("Keep the filter"), "{screen}");
+}
+
+#[tokio::test]
+async fn the_help_opened_from_the_open_prompt_lists_the_prompt_keys() {
+    let mut app = Harness::start(filter_state()).await;
+    app.settle().await;
+    app.press(KeyCode::Char('o'));
+    app.press(KeyCode::F(1));
+    let screen = app.screen();
+    assert!(screen.contains("Open the repo"), "{screen}");
+    assert!(screen.contains("Cancel"), "{screen}");
+    assert!(screen.contains("Delete a character"), "{screen}");
+    assert!(!screen.contains("Open the repo's PRs"), "{screen}");
+    assert!(!screen.contains("Show/hide archived"), "{screen}");
+    assert!(!screen.contains("Filter by name"), "{screen}");
+}

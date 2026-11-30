@@ -448,8 +448,9 @@ impl View for ComposeScreen {
         self.phase == Phase::Writing
     }
 
+    /// The screen holds the user's text in every phase until it closes; a failed publication gives it back.
     fn text_in_progress(&self) -> bool {
-        matches!(self.phase, Phase::Writing | Phase::Confirm)
+        true
     }
 
     fn help_opened(&mut self) {

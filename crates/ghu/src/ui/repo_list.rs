@@ -445,8 +445,22 @@ impl View for RepoListScreen {
         }
     }
 
+    /// The keys that act now: the table's, or those of the text field that has the focus.
     fn help(&self) -> Vec<HelpRow> {
-        keys::help_rows(&TABLE)
+        let row = |label, what| HelpRow { label, what };
+        match self.focus {
+            Focus::None => keys::help_rows(&TABLE),
+            Focus::Filter => vec![
+                row("Enter", "Keep the filter"),
+                row("Esc", "Clear and leave"),
+                row("Bksp", "Delete a character"),
+            ],
+            Focus::Prompt(_) => vec![
+                row("Enter", "Open the repo"),
+                row("Esc", "Cancel"),
+                row("Bksp", "Delete a character"),
+            ],
+        }
     }
 
     fn editing(&self) -> bool {

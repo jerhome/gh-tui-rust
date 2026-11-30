@@ -899,3 +899,57 @@ async fn no_comment_screen_opens_on_an_archived_closed_or_merged_pr() {
         assert!(posts(&app).is_empty());
     }
 }
+
+#[tokio::test]
+async fn q_in_the_help_opened_while_publishing_does_not_quit_and_a_failed_text_comes_back() {
+    let mut app = compose().await;
+    app.fake.with_state(|s| {
+        s.latency = Duration::from_millis(600);
+        s.failures.push(Failure {
+            method: Method::Post,
+            path: "/repos/alice/notes/issues/1/comments".into(),
+            response: FailureResponse::Forbidden {
+                message: "Forbidden".into(),
+            },
+            remaining: Some(1),
+        });
+    });
+    app.type_text("precious");
+    ctrl_s(&mut app);
+    app.press(KeyCode::Char('y'));
+    assert_on_screen(&mut app, "Publishing…");
+    app.press(KeyCode::F(1));
+    app.press(KeyCode::Char('q'));
+    assert!(!app.is_finished(), "q in the help quit while publishing");
+    app.press(KeyCode::Esc);
+    assert_on_screen(&mut app, "Publishing…");
+    app.wait_for("Cannot publish").await;
+    app.settle().await;
+    assert!(!app.is_finished());
+    let screen = app.screen();
+    assert!(screen.contains("precious"), "{screen}");
+    assert!(screen.contains(HINT), "{screen}");
+}
+
+#[tokio::test]
+async fn a_publication_that_succeeds_under_the_open_help_leaves_the_help_and_q_then_quits() {
+    let mut app = compose().await;
+    app.fake
+        .with_state(|s| s.latency = Duration::from_millis(500));
+    app.type_text("done");
+    ctrl_s(&mut app);
+    app.press(KeyCode::Char('y'));
+    assert_on_screen(&mut app, "Publishing…");
+    app.press(KeyCode::F(1));
+    app.wait_until("the detail is back under the help", |s| {
+        s.contains("Description")
+    })
+    .await;
+    app.settle().await;
+    let screen = app.screen();
+    assert!(screen.contains("Toggle this help"), "{screen}");
+    assert!(!app.is_finished());
+    app.press(KeyCode::Char('q'));
+    assert!(app.is_finished(), "q must quit: the detail holds no text");
+    assert_eq!(only_posted_body(&app), "done");
+}

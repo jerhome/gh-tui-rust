@@ -13,6 +13,11 @@ lignes tui-compose et tui-review des Lots. Choix réversibles, internes à `ghu`
 **Amendée le 2026-11-27 (16:01)** : 502 couvert en unitaire, harnais au 500 (§ 9, lignes tui-compose et
 tui-review des Lots) ; `Debug` d'`EditRequest` sans le texte (§ 5, § 7). Choix réversibles, sans code nouveau
 pour le 502.
+**Amendée le 2026-11-30 (11:05 ; § 10 aligné sur le code du dev à 11:10)** : aide pendant la saisie, d'après
+2d169d1 (fusionné par bf2b7ae ; décision de l'utilisateur, deux relectures) : `F1` ouvre l'aide partout, `?` reste
+du texte en saisie, `q` sans effet dans l'aide au-dessus d'un texte en cours, double `Esc` désarmé à l'ouverture de
+l'aide (§ 4, § 10) ; contrat rc.2 de deux mineurs reportés de la relecture F1 : Publishing compte comme texte en
+cours, aide du filtre et de l'invite `o` de la liste des repos (§ 10). Choix réversibles, internes à `ghu`.
 Les relectures de #3, #4 et #5 sont faites et commitées (3e7c5f9, cc81eb6) et l'ADR 0002 est acceptée : les
 anciens points « à confirmer après #3-#5 » sont tranchés d'après le code de `main` (fefff13) et remplacés ci-dessous
 par la décision confirmée.
@@ -608,12 +613,14 @@ impl ComposeScreen {
 **Saisie et confirmation (#8, #10)**. Titre : `<owner/name> · #<n> · Comment`, `… · Review: Approve` ou
 `… · Review: Request changes`. Trois phases :
 
-1. **Writing** (`editing() = true`) : ligne d'indication `Ctrl-S publish… · Ctrl-E editor · Esc cancel`, puis la
-   zone de texte. `Ctrl-S` : texte vérifié par `MessageBody::new` (Approve : texte blanc permis, envoyé sans
-   `body`) ; refus en notice : `Write a text first.` (Comment blanc), `Request changes needs a text.`,
-   `The text is too long: <n> characters (GitHub allows 65536).` ; sinon phase Confirm. `Esc` : texte blanc →
-   écran fermé (`Shared::pop(None)`) ; sinon notice `Press Esc again to discard the text.` et un second `Esc`
-   immédiat ferme (toute autre touche annule l'armement). **Exception, après un échec** (message rouge d'une
+1. **Writing** (`editing() = true`) : ligne d'indication `Ctrl-S publish… · Ctrl-E editor · Esc cancel · F1 help`,
+   puis la zone de texte. Toute touche est du texte (`q` et `?` compris), sauf `Ctrl-C` (quitte) et `F1` (aide de
+   la saisie, texte intact ; § 10). `Ctrl-S` : texte vérifié par `MessageBody::new` (Approve : texte blanc
+   permis, envoyé sans `body`) ; refus en notice : `Write a text first.` (Comment blanc), `Request changes needs a
+   text.`, `The text is too long: <n> characters (GitHub allows 65536).` ; sinon phase Confirm. `Esc` : texte
+   blanc → écran fermé (`Shared::pop(None)`) ; sinon notice `Press Esc again to discard the text.` et un second
+   `Esc` immédiat ferme (toute autre touche annule l'armement, l'ouverture de l'aide aussi : § 10).
+   **Exception, après un échec** (message rouge d'une
    publication affiché, voir plus bas) : un seul `Esc` ferme et **garde le texte** :
    `Shared::pop(Some(Signal::Kept(Draft { kind, text })))` et notice `Text kept: open the comment again to get it
    back.` (`… the review again …`) ; texte blanc : `Shared::pop(None)`. Le détail garde ce brouillon (le
@@ -625,11 +632,12 @@ impl ComposeScreen {
    (`(no text)` si vide ; au-delà de la hauteur : `… <k> more lines`), puis `y / Enter publish · n / Esc back to
    the text`. `y` ou `Enter` : publication ; `n` ou `Esc` : retour à Writing, texte intact. Toute autre touche
    est sans effet (`Flow::Handled`), `q` compris (le texte n'est pas perdu sans demander), sauf `?` (aide,
-   `Flow::Ignored`).
-3. **Publishing** : `Publishing…` ; toute touche est sans effet (`Flow::Handled`), sauf `?` (aide) ; `Esc` et
-   `q` donnent la notice `Publishing: wait for GitHub's answer.` ; une seule requête en vol, jamais renvoyée
-   seule. `Ctrl-C` quitte toujours (`App`, avant l'écran) : limite connue, la publication en vol peut aboutir
-   sans que l'utilisateur le sache ; de même `q` dans l'aide ouverte par `?`.
+   `Flow::Ignored`) et `F1` (aide, pris par `App` avant l'écran).
+3. **Publishing** : `Publishing…` ; toute touche est sans effet (`Flow::Handled`), sauf `?` et `F1` (aide) ;
+   `Esc` et `q` donnent la notice `Publishing: wait for GitHub's answer.` ; une seule requête en vol, jamais
+   renvoyée seule. `Ctrl-C` quitte toujours (`App`, avant l'écran) : limite connue, la publication en vol peut
+   aboutir sans que l'utilisateur le sache. `q` dans l'aide ouverte pendant Publishing : sans effet à partir de
+   la rc.2 (§ 10, point A ; en 0.1.0-rc.1 il quittait).
 
 Succès : `Shared::pop(Some(Signal::Published))` et notice `Comment published.` / `Review published: Approve.` /
 `Review published: Request changes.` ; le détail se recharge. Échec : retour à Writing, texte intact, message
@@ -837,6 +845,90 @@ de e19f5f2. Un test 502 au harnais repasserait exactement par les lignes du test
 `editor.rs` : le `Debug` d'une requête sur `"secret draft"` ne contient pas `secret` et contient `chars: 12`.
 `EditorError` ne porte pas le texte (programme, code, message d'E/S) : rien à changer. Lot : dev[tui-editor],
 dans les corrections de #9 (fichier `editor.rs` de son périmètre).
+
+### 10. Amendement du 2026-11-30 (11:05) : aide pendant la saisie (`F1`), contrat rc.2
+
+**Fait (2d169d1, fusionné dans `main` par bf2b7ae).** Ce paragraphe décrit le code tel qu'il est ; il prime sur
+ADR 0002 § 3 pour les points qu'il touche (aide ouverte, touches en saisie).
+
+- `F1` (sans modificateur, `keys::is_f1`, `ghu/src/ui/keys.rs:102`) ouvre l'aide **depuis tout écran**, saisie
+  comprise : `App::key` le prend après `Ctrl-C` et avant l'écran du haut (`ghu/src/ui.rs:441`), l'écran ne le
+  reçoit jamais. Un écran en saisie garde son texte et son curseur. `F1` est aussi dans la table globale
+  (libellé `? / F1`, `Toggle this help`, `keys.rs:72`) : aide ouverte, `F1`, `?` ou `Esc` la ferment.
+- En saisie (`editing() = true` : Writing de `compose.rs`, filtre `/` et prompt `o` de la liste des repos), `?`
+  reste un caractère (rien ne change pour l'écran : il reçoit toute touche). La ligne d'indication de Writing
+  cite `F1 help` (`WRITING_HINT`, `compose.rs:115`).
+- Aide ouverte : seules `?` / `F1` et `Esc` (fermer) et `q` agissent ; `q` ne quitte **pas** si l'écran du haut a
+  un texte en cours (`View::text_in_progress`, `ui.rs:267`, par défaut égal à `editing()` ;
+  `ComposeScreen` : vrai en Writing et Confirm (2d169d1 ; Publishing aussi depuis la rc.2, point A),
+  `compose.rs:451`). `Ctrl-C` quitte toujours. Les autres touches sont sans effet, et le collage est ignoré
+  (`App::paste`).
+- Ouverture de l'aide (par `?` ou `F1`) : `App::open_help` appelle `View::help_opened` sur l'écran du haut
+  (`ui.rs:463`) ; `ComposeScreen` y désarme le double `Esc` (`esc_armed = false`, `compose.rs:456`). Après
+  `Esc` (armé), `F1`, `Esc` (ferme l'aide), un `Esc` de plus réarme : notice `Press Esc again to discard the
+  text.`, texte gardé.
+- Tests au harnais : `ghu/tests/comment.rs` (`q_and_question_mark_are_text_while_writing`,
+  `f1_opens_the_writing_help_…`, `q_in_the_help_opened_while_writing_does_nothing_…`,
+  `f1_on_the_confirmation_publishes_nothing_…`, `opening_the_help_disarms_the_double_esc`),
+  `ghu/tests/repo_list.rs` (`f1_in_the_filter_keeps_the_text_and_q_in_the_help_does_not_quit`),
+  `ghu/tests/review.rs`.
+
+**A. Publishing compte comme texte en cours (rc.2, lot dev[tui] sur `ghu/src/ui/compose.rs` et
+`ghu/tests/comment.rs`).** Aujourd'hui, pendant Publishing, `?` ou `F1` puis `q` quitte (`text_in_progress`
+faux en Publishing) : si la publication échoue, le texte que § 4 rend après un échec (retour à Writing, puis
+`Signal::Kept` au `Esc`) est perdu avec l'application. Contrat :
+
+- `ComposeScreen::text_in_progress` rend `true` dans les trois phases (l'écran détient le texte de
+  l'utilisateur jusqu'à sa fermeture, même blanc). Doc du `fn` à jour. Rien d'autre ne change : `editing()`
+  reste vrai en Writing seulement, `help()` reste vide en Publishing (l'aide n'y montre que la table globale),
+  `key_publishing` inchangé.
+- Comportement : pendant Publishing, `?` (ou `F1`) ouvre l'aide ; `q` y est sans effet (application ni quittée
+  ni changée, aucune requête de plus) ; `Esc` ferme l'aide et l'écran montre de nouveau `Publishing…`. Si la
+  réponse arrive l'aide ouverte, l'aide reste affichée (comportement actuel de `App::settle`, inchangé) :
+  échec → Writing derrière l'aide (aide de Writing, `q` toujours sans effet) ; succès → l'écran se ferme et
+  l'aide reste au-dessus du détail, où `q` quitte de nouveau (plus de texte en cours).
+- `Ctrl-C` quitte toujours (limite du § 4, inchangée).
+- Test de bout en bout (`ghu/tests/comment.rs`) :
+  `q_in_the_help_opened_while_publishing_does_not_quit_and_a_failed_text_comes_back`. Le faux a une latence de
+  600 ms et une panne injectée sur le POST du Comment, une seule fois (403 `Forbidden` : toute panne rend le
+  texte, incertaine ou non) ; `precious`, `Ctrl-S`, `y`, `Publishing…` ; `F1`, `q` → l'application ne quitte
+  pas ; `Esc` ; `Cannot publish` ; le texte `precious` et la ligne d'indication de Writing sont à l'écran.
+  Contre-épreuve : avec l'ancien `matches!(…, Writing | Confirm)`, le test échoue à `!is_finished()`. Un
+  second test (même fichier, ajouté par le dev) couvre le succès l'aide ouverte : l'écran de saisie se ferme,
+  l'aide reste au-dessus du détail et `q` y quitte.
+- Le test existant `q_does_nothing_on_the_confirmation_and_while_publishing_…` (`comment.rs:802`) reste vert
+  tel quel.
+
+**B. Aide d'un champ de saisie de la liste des repos (rc.2, lot dev[tui] sur `ghu/src/ui/repo_list.rs` et
+`ghu/tests/repo_list.rs`).** Jusqu'à la rc.1, `RepoListScreen::help` rendait toujours `help_rows(&TABLE)` :
+l'aide ouverte par `F1` pendant la frappe d'un filtre ou d'un `owner/name` montrait `Filter by name`,
+`Show/hide archived`… qui n'agissent pas là (ce sont des caractères du champ). Contrat (code du dev retenu par
+la session principale le 2026-11-30, choix réversible) : `help()` rend les touches du champ qui a le focus,
+en lignes d'aide seules (la frappe reste traitée par `edit_key`, inchangé), puis les lignes de la table
+globale comme partout (`render.rs:41`) :
+
+| Focus | Lignes d'aide de l'écran, dans l'ordre |
+|---|---|
+| `None` | `help_rows(&TABLE)`, inchangé (aussi avec un filtre gardé par `Enter`) |
+| `Filter` (`/`) | `Enter` Keep the filter · `Esc` Clear and leave · `Bksp` Delete a character |
+| `Prompt` (`o`) | `Enter` Open the repo · `Esc` Cancel · `Bksp` Delete a character |
+
+Libellés d'au plus 8 caractères, textes d'au plus 26 (règle de `HelpRow`, `keys.rs:12`). Tests de bout en
+bout (`ghu/tests/repo_list.rs`) :
+
+- `the_help_opened_from_the_filter_lists_the_filter_keys` : `/`, `no`, `F1` → touches du filtre, ni `Open the
+  repo's PRs` ni `Show/hide archived` ; `Esc` → `Filter: no` intact ;
+- `after_the_filter_help_closes_enter_keeps_the_filter_and_the_normal_help_comes_back` : filtre gardé par
+  `Enter`, puis `?` montre `Filter by name` ;
+- `the_help_opened_from_the_open_prompt_lists_the_prompt_keys` : `o`, `F1` → `Open the repo` et `Cancel`, sans
+  les touches du mode normal ;
+- le test existant `f1_in_the_filter_keeps_the_text_and_q_in_the_help_does_not_quit` reste vert.
+
+Limite connue, inchangée en rc.2 : pendant une saisie, l'aide montre aussi la table globale, donc `? / F1`
+(alors que `?` y est du texte) et `q Quit` (sans effet), et le pied de page dit `? help · q quit`
+(question Q3 de `docs/questions-ouvertes.md`).
+
+Les deux points A et B touchent des fichiers disjoints ; ils sont faits ensemble par un seul dev[tui].
 
 ## Options écartées
 

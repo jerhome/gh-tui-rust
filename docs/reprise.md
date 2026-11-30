@@ -1,6 +1,6 @@
 # Point de reprise (versionné)
 
-Mis à jour le 2026-11-30 14:38.
+Mis à jour le 2026-11-30 17:11.
 
 ## État
 
@@ -20,8 +20,25 @@ Mis à jour le 2026-11-30 14:38.
 
 ## Prochaine action
 
-**⚠ À RAPPELER À L'UTILISATEUR EN DÉBUT DE SESSION** : l'essai réel de la 0.1 (L8) n'est pas fait ; il porte
-maintenant sur la rc.2 (fiche ci-dessous).
+**2026-11-30 17:11 : 0.1 LIVRÉE.** `v0.1.0` publiée (Latest) :
+<https://github.com/jerhome/gh-tui-rust/releases/tag/v0.1.0>. Tag sur 840444b = rc.3 ; le job `promote` a republié
+les archives de la rc.3 sans recompiler (`SHA256SUMS` identique ; `ghu` Linux SHA-256 55c91506…f04c00dc, glibc 2.34
+au plus, construit sur Ubuntu 22.04). Essai réel Linux/WSL fini (fiche ci-dessous, sections P à C puis Z pour la
+rc.3) : tout OK sauf A8.7 (VS Code sans `--wait`, mineur) ; A8.8 à A8.10 non remplies ; fichiers `ghu-*.md` restés
+une fois dans `/tmp` (cause non trouvée) : limites écrites dans les notes de version. Windows non essayé (décision
+de l'utilisateur). PR d'essai : #12 fusionnée (README sans tableaux des touches : l'aide `?` fait foi), #13 fermée.
+
+À faire ensuite :
+
+- Correctif de CI séparé (décision de l'utilisateur) : `ci.yml` se lance pour une modification de doc, deux fois
+  pour une branche avec PR (push + pull_request) et aussi au push d'un tag → `paths-ignore` (`**.md`, `docs/**`),
+  push limité à `main` (et `wip-*`) ; actionlint (Docker) et essai sur une branche avant `main`.
+- Ménage (refusé au contrôle des permissions, à faire par l'utilisateur ou avec son accord) : worktree
+  `../gh-tui-rust-rc2`, branches fusionnées `wip-0.1-rc2` et `wip-0.1-rc3-release` (locales et sur origin),
+  fermeture de l'issue #1 (spec 0.1).
+- Prochaine fiche d'essai : numéro de PR à chaque étape où il change ; dire où apparaît chaque message.
+- Ensuite : 0.2 (commentaires sur une ligne du diff, `docs/roadmap.md`) ; rétro si l'utilisateur la demande.
+
 
 **2026-11-30** : décision de l'utilisateur : préparer la rc.2 d'abord, essai réel plus tard (peut-être sur la rc.2).
 f14cfaa (fusionné dans main) : `q` sans effet dans l'aide pendant Publishing (texte rendu après un échec) ; aide de

@@ -19,8 +19,10 @@ rebuilt between the two.
 
 ## Tested platforms
 
-- Linux (WSL) and Windows: full manual trial on the release-candidate assets before the final release.
-- macOS (Apple Silicon): **built by CI but never tried by hand.** Tests run in CI on macOS; expect rough edges.
+- Linux (WSL): full manual trial on the release-candidate assets before the final release. The Linux binary is
+  built on Ubuntu 22.04 (glibc 2.35 or newer needed).
+- Windows (x86_64) and macOS (Apple Silicon): **built by CI but never tried by hand.** Tests run in CI on both;
+  expect rough edges.
 
 ## Known limits of 0.1
 
@@ -29,3 +31,8 @@ None is blocking.
 - Text width uses heuristic grapheme clusters (ZWJ, zero width), not full Unicode segmentation: the cursor may be
   off with wide characters.
 - The message of a 401 error does not start with "Cannot ..." like the other errors.
+- While typing a text, the help (`F1`) also lists the global keys, among them `q Quit`, which does nothing there.
+- `ghu` removes its temporary file `ghu-*.md` after the external editor; on one trial two such files were left in
+  the temporary directory (cause not found). They hold the text that was edited.
+- With an editor that does not wait (VS Code without `--wait`), the notice "The editor returned at once" may not
+  show; use `code --wait`.

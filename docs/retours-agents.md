@@ -99,3 +99,11 @@ Format : `AAAA-MM-JJ HH:MM — agent (modèle) — tâche — ce qui a marché /
   n'a pas su que `workflow_dispatch` exige le workflow sur la branche par défaut (essai à blanc ajouté au push de
   `wip-*-release`) ; le hook guard-ghu bloque toute commande contenant « ghu » (cargo build -p ghu compris) :
   préfixer `GH_TOKEN=ghu-fake-token`.
+
+- 2026-11-30 11:25 — architecte (opus), dev[tui] (sonnet), qa, relecteur ×2 (opus) — mineurs F1 de la rc.2 —
+  a marché : coupure réseau à 11:07 (API injoignable), les deux agents repris par SendMessage sans perte ;
+  l'architecte a vu un autre agent écrire dans le même worktree et a comparé son code au contrat au lieu d'y
+  toucher ; qa : 3 passages + 2 mutations ; les deux relectures ont trouvé la même assertion non discriminante
+  (« Open the repo » contenu dans « Open the repo's PRs ») — a manqué : **consigne fausse de la session principale**
+  (« aucun autre agent actif » alors que le dev partait juste après : contrat et code écrits en même temps, 3 écarts
+  tranchés après coup) ; dev : ajouts non demandés (invite `o`, ligne Bksp), signalés et gardés.

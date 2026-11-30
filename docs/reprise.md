@@ -1,6 +1,6 @@
 # Point de reprise (versionné)
 
-Mis à jour le 2026-11-27 16:35.
+Mis à jour le 2026-11-30 11:26.
 
 ## État
 
@@ -23,6 +23,12 @@ Mis à jour le 2026-11-27 16:35.
 **⚠ À RAPPELER À L'UTILISATEUR EN DÉBUT DE SESSION** (demande du 2026-11-27, 16:37) : l'essai réel de la 0.1 (L8,
 fiche de la rc.1 ci-dessous) n'a pas été fait ; le lui proposer avant tout autre travail.
 
+**2026-11-30** : décision de l'utilisateur : préparer la rc.2 d'abord, essai réel plus tard (peut-être sur la rc.2).
+f14cfaa (fusionné dans main) : `q` sans effet dans l'aide pendant Publishing (texte rendu après un échec) ; aide de
+la liste des repos selon la saisie (filtre, invite `o`) ; ADR 0003 amendée (§ 4, § 10) ; Q3 ouverte (aide globale
+pendant une saisie) ; 546 tests, qa OK, relectures Standards et Spec OK. Reste avant le tag `v0.1.0-rc.2` (accord) :
+rien d'obligatoire ; option : SHA du build dans la pré-release (mineur L7), avec essai à blanc avant le tag.
+
 main = 8561fff (poussé) : #9 fusionné, L2 à L7 faits (L6 qa OK : 6 passages sans échec, CI verte sur les 3 OS ;
 L7 relecteur : 2 tours, flux de release corrigé). Workflow de release : un tag `vX.Y.Z-rc.N` construit et publie une
 pré-release ; le tag final `vX.Y.Z` sur le même commit **republie les archives de la rc sans recompiler** (job
@@ -37,16 +43,13 @@ pré-release ; le tag final `vX.Y.Z` sur le même commit **republie les archives
    Constat : `ghu` Linux est reproductible (même SHA-256 que l'essai à blanc), `ghu.exe` non.
 2. **F1 fusionné dans main** (décision de l'utilisateur, 16:27 ; 2 relectures, 541 tests) : en saisie, `?` reste un
    caractère et F1 ouvre l'aide (partout) ; `q` sans effet dans l'aide au-dessus d'un texte en cours ; double Esc
-   désarmé à l'ouverture de l'aide. Restent : ADR 0003 à amender (§ Writing : F1, `q` dans l'aide ; architecte),
-   puis `v0.1.0-rc.2` avec les défauts de l'essai rc.1, et re-test F1 (nouvelle section de fiche).
+   désarmé à l'ouverture de l'aide. ADR 0003 amendée (f14cfaa). Restent : `v0.1.0-rc.2`
+   (accord), puis l'essai réel (fiche nouvelle : re-test F1 et mineurs, puis l'essai complet).
 3. **L9** : critères de #1 relus, tag `v0.1.0` (promotion), vérification des assets.
 4. Rétro quand l'utilisateur la demande (skill local `retro`, retours dans `docs/retours-agents.md`).
 
 ## Points ouverts
 
-- Mineurs de la relecture F1 (reportés) : pendant Publishing, `?` ou F1 puis `q` quitte (texte perdu si la
-  publication échoue) → inclure Publishing dans `text_in_progress` ; l'aide du filtre de la liste des repos montre
-  les touches du mode normal.
 - Mineur de relecture L7 (reporté) : `promote` compare le commit actuel du tag rc, pas celui du build ; parade
   retenue : une rc ne se déplace jamais (option : inscrire le SHA du build dans la pré-release).
 - Constat mineur de relecture de #9 non corrigé : touches tapées très vite juste après `Ctrl-E` (vidange du canal et

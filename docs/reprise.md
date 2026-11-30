@@ -1,6 +1,6 @@
 # Point de reprise (versionné)
 
-Mis à jour le 2026-11-30 11:26.
+Mis à jour le 2026-11-30 14:38.
 
 ## État
 
@@ -29,8 +29,11 @@ la liste des repos selon la saisie (filtre, invite `o`) ; ADR 0003 amendée (§ 
 pendant une saisie) ; 546 tests, qa OK, relectures Standards et Spec OK. **`v0.1.0-rc.2` publiée** (pré-release, tag
 sur 73e55b7, exécution Release 46399283480 ; CI verte 3 OS ; `ghu.exe` SHA-256 77605ed7…488297, `ghu` Linux
 SHA-256 e9f440ec…6ed16f). **Essai réel à faire par l'utilisateur** : fiche
-<https://claude.ai/artifact/8YkoVdAWDoq5JjThCgy4t8> (db, collection `essais`, 89 étapes : section R = nouveautés
-de la rc.2, puis l'essai complet ; Claude la lit sans y écrire). La fiche rc.1 n'a pas été utilisée. SHA du build
+<https://claude.ai/artifact/QKH4Si9rzAJHvj9Mw5vBu9> (db, collection `essais`, réécrite : Linux seulement, syntaxe fish ;
+Claude la lit sans y écrire ; l'ancienne 8YkoVdAWDoq5JjThCgy4t8, illisible, est abandonnée). La fiche rc.1 n'a pas été
+utilisée. **Pas d'essai Windows pour la 0.1** (décision de l'utilisateur, 2026-11-30 14:38) : la version est validée
+sur l'essai Linux/WSL ; Q2 reste ouverte ; la ligne « Tested platforms » de `docs/release-notes-0.1.md` annonce
+encore Windows essayé → à corriger avant le tag final. SHA du build
 dans la pré-release (mineur L7) : reporté (décision de l'utilisateur).
 
 main = 8561fff (poussé) : #9 fusionné, L2 à L7 faits (L6 qa OK : 6 passages sans échec, CI verte sur les 3 OS ;

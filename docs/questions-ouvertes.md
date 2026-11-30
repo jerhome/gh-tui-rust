@@ -8,6 +8,7 @@ Une question répondue est déplacée en bas avec sa réponse et sa date.
 - Q2 (ADR 0003, § 5, 2026-11-27) — Éditeur par défaut sous Windows : si l'essai réel confirme que le Notepad à onglets
   de Windows 11 rend la main tout de suite, faut-il le retirer (et exiger `VISUAL` ou `EDITOR`) ?
   Recommandation et défaut appliqué : garder notepad avec la notice `ReturnedAtOnce`, trancher après l'essai réel.
+  2026-11-30 : pas d'essai Windows pour la 0.1 (décision de l'utilisateur) → Q2 reste ouverte, le défaut est livré.
 
 - Q3 (ADR 0003, § 10, 2026-11-30) — Aide pendant une saisie (texte d'un Comment ou d'une Review, filtre `/`,
   invite `o`) : elle montre aussi la table globale, qui annonce `q Quit` (sans effet quand un texte est en cours)

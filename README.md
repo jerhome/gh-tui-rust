@@ -59,11 +59,11 @@ everything `ghu` does.
 to your editor either (`GH_TOKEN` and `GITHUB_TOKEN` are removed from the editor's environment). A token GitHub
 refuses shows up as an error inside the TUI.
 
-## Screens and keys
+## Screens
 
-Screens form a stack: Repo list → Pull requests → PR detail → Diff, Comment or Review. `?` shows the keys of the
-current screen, `Esc` goes back, `q` quits, `Ctrl-C` quits from anywhere (also while typing a text, which is
-then lost). The footer shows `? help · q quit` and the last notice.
+Screens form a stack: Repo list → Pull requests → PR detail → Diff, Comment or Review. The keys are not listed
+here: `?` (or `F1`) shows those of the current screen, `Esc` goes back, `q` quits, `Ctrl-C` quits from anywhere
+(also while typing a text, which is then lost). The footer shows `? help · q quit` and the last notice.
 
 ### Repo list
 
@@ -74,6 +74,8 @@ Pinned repos are kept in `<config dir>/ghu/pinned.toml`: `~/.config/ghu/` (or `$
 Linux, `%APPDATA%\ghu\` on Windows, `~/Library/Application Support/ghu/` on macOS.
 
 ### Pull requests
+
+The open PRs of the repo; `Tab` switches to the closed and merged ones.
 
 ### PR detail
 
@@ -89,8 +91,8 @@ Changed files on the left, the unified diff of the selected file on the right (n
 You type the text in the screen, then review what will be published, then confirm. Nothing is sent before the
 confirmation. After a success, the PR detail comes back, reloaded.
 
-While typing, every key is text (`q` and `?` too) except `F1`, which opens the help of the typing screen (the text is kept); arrows, `Home`, `End`, `Backspace`, `Delete` and
-`Enter` (new line) edit the text, and pasting works.
+While typing, every key is text (`q` and `?` too) except `F1`, which opens the help of the typing screen (the
+text is kept).
 
 If GitHub gives no clear answer (network error, 5xx), the message says the text may have been published anyway:
 press `Esc`, then `r` on the detail to check. A text that failed to publish is kept: open the Comment or the

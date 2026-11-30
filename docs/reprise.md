@@ -20,14 +20,18 @@ Mis à jour le 2026-11-30 11:26.
 
 ## Prochaine action
 
-**⚠ À RAPPELER À L'UTILISATEUR EN DÉBUT DE SESSION** (demande du 2026-11-27, 16:37) : l'essai réel de la 0.1 (L8,
-fiche de la rc.1 ci-dessous) n'a pas été fait ; le lui proposer avant tout autre travail.
+**⚠ À RAPPELER À L'UTILISATEUR EN DÉBUT DE SESSION** : l'essai réel de la 0.1 (L8) n'est pas fait ; il porte
+maintenant sur la rc.2 (fiche ci-dessous).
 
 **2026-11-30** : décision de l'utilisateur : préparer la rc.2 d'abord, essai réel plus tard (peut-être sur la rc.2).
 f14cfaa (fusionné dans main) : `q` sans effet dans l'aide pendant Publishing (texte rendu après un échec) ; aide de
 la liste des repos selon la saisie (filtre, invite `o`) ; ADR 0003 amendée (§ 4, § 10) ; Q3 ouverte (aide globale
-pendant une saisie) ; 546 tests, qa OK, relectures Standards et Spec OK. Reste avant le tag `v0.1.0-rc.2` (accord) :
-rien d'obligatoire ; option : SHA du build dans la pré-release (mineur L7), avec essai à blanc avant le tag.
+pendant une saisie) ; 546 tests, qa OK, relectures Standards et Spec OK. **`v0.1.0-rc.2` publiée** (pré-release, tag
+sur 73e55b7, exécution Release 46399283480 ; CI verte 3 OS ; `ghu.exe` SHA-256 77605ed7…488297, `ghu` Linux
+SHA-256 e9f440ec…6ed16f). **Essai réel à faire par l'utilisateur** : fiche
+<https://claude.ai/artifact/8YkoVdAWDoq5JjThCgy4t8> (db, collection `essais`, 89 étapes : section R = nouveautés
+de la rc.2, puis l'essai complet ; Claude la lit sans y écrire). La fiche rc.1 n'a pas été utilisée. SHA du build
+dans la pré-release (mineur L7) : reporté (décision de l'utilisateur).
 
 main = 8561fff (poussé) : #9 fusionné, L2 à L7 faits (L6 qa OK : 6 passages sans échec, CI verte sur les 3 OS ;
 L7 relecteur : 2 tours, flux de release corrigé). Workflow de release : un tag `vX.Y.Z-rc.N` construit et publie une

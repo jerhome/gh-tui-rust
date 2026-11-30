@@ -30,12 +30,12 @@ de l'utilisateur). PR d'essai : #12 fusionnée (README sans tableaux des touches
 
 À faire ensuite :
 
-- Correctif de CI séparé (décision de l'utilisateur) : `ci.yml` se lance pour une modification de doc, deux fois
-  pour une branche avec PR (push + pull_request) et aussi au push d'un tag → `paths-ignore` (`**.md`, `docs/**`),
-  push limité à `main` (et `wip-*`) ; actionlint (Docker) et essai sur une branche avant `main`.
+- ✅ Correctif de CI (2026-11-30) : push limité à `main` et `wip-*` (plus de passage au push d'un tag ni en double
+  pour une branche `test/*` avec PR), rien pour une modification de doc seule (`**.md`, `docs/**`, `LICENSE`).
+  Une branche `wip-*` avec une PR passe encore deux fois (cas rare, gardé).
 - Ménage (refusé au contrôle des permissions, à faire par l'utilisateur ou avec son accord) : worktree
-  `../gh-tui-rust-rc2`, branches fusionnées `wip-0.1-rc2` et `wip-0.1-rc3-release` (locales et sur origin),
-  fermeture de l'issue #1 (spec 0.1).
+  `../gh-tui-rust-rc2`, branches fusionnées `wip-0.1-rc2` et `wip-0.1-rc3-release` (locales et sur origin).
+  Issue #1 fermée le 2026-11-30.
 - Prochaine fiche d'essai : numéro de PR à chaque étape où il change ; dire où apparaît chaque message.
 - Ensuite : 0.2 (commentaires sur une ligne du diff, `docs/roadmap.md`) ; rétro si l'utilisateur la demande.
 

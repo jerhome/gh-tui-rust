@@ -11,6 +11,8 @@
 //! - Routes: `GET /user/repos` (#2, #3), `GET /repos/{owner}/{repo}` (#4), `GET /repos/{owner}/{repo}/pulls` (#5);
 //!   ADR 0003 (#6-#10): `GET /user`, one PR, its files, reviews and conversation comments, and the two publishing
 //!   routes (`POST` of a Comment, of a Review). Publishing routes are never retried.
+//!   ADR 0004 (#15-#24): the Line comments of a PR (`GET …/pulls/{number}/comments`), and a Review published
+//!   with its Line comments and with or without Verdict (`post_review`).
 //! - Texts to publish are [`MessageBody`] values, checked before any request ([`Error::InvalidBody`]).
 
 mod base;
@@ -26,9 +28,10 @@ pub use base::ApiBase;
 pub use client::Client;
 pub use error::Error;
 pub use model::{
-    Affiliation, BodyProblem, Comment, CommitSha, FileChange, FileStatus, MAX_BODY_CHARS,
-    Mergeable, MessageBody, PrNumber, PrState, PullDetail, PullFilter, PullRequest, Repo, RepoName,
-    Review, ReviewRequest, ReviewState, Timestamp, User, Verdict,
+    Affiliation, Anchor, BodyProblem, Comment, CommitSha, FileChange, FileStatus, LineComment,
+    MAX_BODY_CHARS, Mergeable, MessageBody, NewLineComment, PrNumber, PrState, PullDetail,
+    PullFilter, PullRequest, Repo, RepoName, Review, ReviewRequest, ReviewState, Side, Timestamp,
+    User, Verdict,
 };
 pub use token::Token;
 

@@ -495,8 +495,8 @@ pub enum BodyProblem {
     },
 }
 
-/// A Review to publish ([`crate::Client::post_review`]). A Request changes without text cannot be built
-/// (glossary: Review).
+/// A Review to publish ([`crate::Client::post_review`]). No variant can be built without what GitHub requires:
+/// Request changes and Comment carry a [`MessageBody`] (glossary: Review).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReviewRequest {
     /// `APPROVE`, with an optional text (`body` omitted from the request when `None`).
@@ -509,16 +509,109 @@ pub enum ReviewRequest {
         /// The review text.
         body: MessageBody,
     },
+    /// `COMMENT`: a Review without Verdict (ADR 0004). Its text is mandatory (GitHub's documented rule, ADR 0004
+    /// fact 2; question Q4). Line comments are given to [`crate::Client::post_review`], not carried here.
+    Comment {
+        /// The review text.
+        body: MessageBody,
+    },
 }
 
 impl ReviewRequest {
-    /// The Verdict this request carries.
-    pub fn verdict(&self) -> Verdict {
+    /// The Verdict this request carries; `None` for [`ReviewRequest::Comment`] (a Review without Verdict).
+    pub fn verdict(&self) -> Option<Verdict> {
         match self {
-            Self::Approve { .. } => Verdict::Approve,
-            Self::RequestChanges { .. } => Verdict::RequestChanges,
+            Self::Approve { .. } => Some(Verdict::Approve),
+            Self::RequestChanges { .. } => Some(Verdict::RequestChanges),
+            Self::Comment { .. } => None,
         }
     }
+}
+
+/// The side of a diff line (glossary: Line comment). GitHub's `side`: `"LEFT"` / `"RIGHT"`.
+///
+/// Ordered `Left < Right` (sorting of Unpublished line comments by path, side, line).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Side {
+    /// A removed line, numbered in the base version (`LEFT`, red on the website).
+    Left,
+    /// An added or context line, numbered in the head version (`RIGHT`).
+    Right,
+}
+
+/// A Line comment to publish with a Review: one entry of `comments[]` of
+/// `POST /repos/{owner}/{repo}/pulls/{number}/reviews` (ADR 0004 § 1).
+///
+/// Built by [`NewLineComment::new`] only (`#[non_exhaustive]`); fields are readable. `Debug` shows path, side
+/// and line, and the body's length only ([`MessageBody`]'s `Debug`): the text never reaches logs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct NewLineComment {
+    /// `filename` of the changed file, as GitHub gave it ([`FileChange::path`]), unchanged.
+    pub path: String,
+    /// The side of the line.
+    pub side: Side,
+    /// 1-based line number in that side's version of the file (not a diff `position`).
+    pub line: std::num::NonZeroU32,
+    /// Same rules as every published text ([`MessageBody`]: not blank, at most [`MAX_BODY_CHARS`]).
+    pub body: MessageBody,
+}
+
+impl NewLineComment {
+    /// Never fails: every rule is carried by the argument types. The path is not checked here (GitHub answers
+    /// 422 for a path or a line outside the PR's diff at the review's commit). Pure, never panics.
+    pub fn new(path: &str, side: Side, line: std::num::NonZeroU32, body: MessageBody) -> Self {
+        Self {
+            path: path.to_owned(),
+            side,
+            line,
+            body,
+        }
+    }
+}
+
+/// Where a published Line comment sits in the current diff ([`LineComment::anchor`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Anchor {
+    /// `subject_type` absent, null or `"line"`, and `line` >= 1: on this line of this side. A multi-line comment
+    /// (`start_line`) is anchored on its last line.
+    Line {
+        /// `side` (absent or null: [`Side::Right`], the schema's default).
+        side: Side,
+        /// `line`.
+        line: std::num::NonZeroU32,
+    },
+    /// `subject_type` absent, null or `"line"`, and `line` absent, null, 0 or above `u32::MAX`: the line is not in
+    /// the current diff (glossary: Outdated line comment). Read leniently: GitHub's schema does not say which.
+    Outdated,
+    /// `subject_type` `"file"`, or any other value than `"line"` (a kind ghu does not know): not placed on a
+    /// line, counted apart (written on the website; ghu does not write them).
+    File,
+}
+
+/// A published Line comment (`GET /repos/{owner}/{repo}/pulls/{number}/comments`, ADR 0004 § 1).
+///
+/// `#[non_exhaustive]`: only this crate builds it. Texts are as GitHub sent them: the caller cleans them before
+/// drawing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct LineComment {
+    /// GitHub's id (increasing with time).
+    pub id: u64,
+    /// `user.login`; `ghost` when `user` is null.
+    pub author: String,
+    /// Markdown, as sent; empty string when absent or null.
+    pub body: String,
+    /// `created_at`.
+    pub created_at: Timestamp,
+    /// `path`: the file, as in [`FileChange::path`].
+    pub path: String,
+    /// Where it sits in the current diff.
+    pub anchor: Anchor,
+    /// `pull_request_review_id`: the Review it was published with; `None` when null or absent.
+    pub review_id: Option<u64>,
+    /// `in_reply_to_id`: read, shown like the others (threads: later); `None` when absent.
+    pub in_reply_to: Option<u64>,
 }
 
 #[cfg(test)]

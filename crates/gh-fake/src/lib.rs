@@ -28,6 +28,9 @@
 //!     missing); `POST /repos/{owner}/{repo}/issues/{number}/comments` (201) and
 //!     `POST /repos/{owner}/{repo}/pulls/{number}/reviews` (200), which add to the [`Pull`] using
 //!     [`State::now`] and [`State::next_id`], answer 403 on an archived repo and 422 on what GitHub refuses.
+//!   - ADR 0004 (#16, #18, #22), detail in its § 2: `GET /repos/{owner}/{repo}/pulls/{number}/comments` (the
+//!     [`Pull::line_comments`]), `comments[]` in `POST …/pulls/{number}/reviews`, and the versions of a PR
+//!     ([`Pull::push`], [`Pull::force_push`], [`Pull::previous_heads`]).
 //!   - Every list route paginates the same way: `per_page` (default 30, capped by [`State::max_per_page`]),
 //!     `page` (default 1), and a `Link` header with `next` and `last` (absolute URLs on the fake's address,
 //!     keeping the other query parameters) while a next page exists.
@@ -43,8 +46,9 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
 pub use state::{
-    Access, Failure, FailureResponse, FileStatus, IssueComment, Method, Pull, PullFile, PullReview,
-    PullState, RecordedRequest, Repo, ReviewState, State, User,
+    Access, Failure, FailureResponse, FileStatus, IssueComment, Method, Pull, PullFile, PullHead,
+    PullReview, PullReviewComment, PullState, RecordedRequest, Repo, ReviewState, Side, State,
+    SubjectType, User,
 };
 
 /// The token [`State::new`] and [`State::demo`] accept.

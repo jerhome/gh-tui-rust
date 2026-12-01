@@ -16,8 +16,9 @@ use crate::wire::{
     decode_repos, decode_review, decode_reviews, decode_user,
 };
 use crate::{
-    Affiliation, ApiBase, Comment, CommitSha, Error, FileChange, MessageBody, PrNumber, PullDetail,
-    PullFilter, PullRequest, Repo, RepoName, Result, Review, ReviewRequest, Token, User,
+    Affiliation, ApiBase, Comment, CommitSha, Error, FileChange, LineComment, MessageBody,
+    NewLineComment, PrNumber, PullDetail, PullFilter, PullRequest, Repo, RepoName, Result, Review,
+    ReviewRequest, Token, User,
 };
 
 /// Largest body read from one answer: a page of 100 repos is far below it; the limit only bounds memory.
@@ -262,20 +263,45 @@ impl Client {
         decode_comment(&answer, self.token.expose()).map_err(|e| redact(e, self.token.expose()))
     }
 
+    /// `GET /repos/{owner}/{repo}/pulls/{number}/comments?per_page=100`: the published Line comments of the PR,
+    /// every page, GitHub's order (`id` increasing), deduplicated by `id` (ADR 0004 § 1, #16).
+    ///
+    /// Lenient decoding (a Line comment never makes the list fail for a field ghu can do without): `side` absent
+    /// or null → [`crate::Side::Right`] (the schema's default); `line` absent, null, 0 or above `u32::MAX` →
+    /// [`crate::Anchor::Outdated`] (a JSON number that is not an integer is
+    /// [`crate::Error::UnexpectedResponse`]); `subject_type` absent or null → `"line"`, any value but `"line"` →
+    /// [`crate::Anchor::File`]; `user` null → `ghost`; `body` absent or null → empty string.
+    ///
+    /// Errors: as [`Client::pull`]; [`crate::Error::UnexpectedResponse`] also for a bad `created_at`, a missing
+    /// `id` or `path`, or a `side` string other than `LEFT` / `RIGHT`.
+    pub async fn line_comments(
+        &self,
+        repo: &RepoName,
+        number: PrNumber,
+    ) -> Result<Vec<LineComment>> {
+        todo!("ADR 0004, #16: GET …/pulls/{{number}}/comments ({repo} {number})")
+    }
+
     /// `POST /repos/{owner}/{repo}/pulls/{number}/reviews` with
-    /// `{"event": "APPROVE" | "REQUEST_CHANGES", "body": … (omitted when None), "commit_id": commit}` (#10).
-    /// Expects 200 and a non-`PENDING` state (else [`crate::Error::UnexpectedResponse`]). Never retried.
+    /// `{"event": "APPROVE" | "REQUEST_CHANGES" | "COMMENT", "body": … (omitted when None), "commit_id": commit,
+    /// "comments": [{"path", "side", "line", "body"}, …] (omitted when `comments` is empty)}` (#10; ADR 0004 § 1).
+    /// `comments` are sent in the given order; `side` as `"LEFT"` / `"RIGHT"`, never a `position`. `event` is
+    /// always sent: no Pending review is ever created. With `comments` empty the body is byte for byte the one of
+    /// the 0.1. Expects 200 and a non-`PENDING` state (else [`crate::Error::UnexpectedResponse`]). Never retried.
     ///
-    /// `commit` is the `head.sha` the user saw ([`PullDetail::head_sha`]).
+    /// `commit`: the commit the user read: the commit of the Line comments when there are some (their lines were
+    /// numbered on it), else [`PullDetail::head_sha`].
     ///
-    /// Errors: as [`Client::post_comment`]; [`crate::Error::Unprocessable`] for a review GitHub refuses (own PR,
-    /// pending review of this user, closed PR, commit not in the PR…).
+    /// Errors: as [`Client::post_comment`]; [`crate::Error::Unprocessable`] for a review GitHub refuses (own PR
+    /// with a Verdict, pending review of this user, closed PR, commit not in the PR, a path or a line GitHub
+    /// cannot place…).
     pub async fn post_review(
         &self,
         repo: &RepoName,
         number: PrNumber,
         commit: &CommitSha,
         review: &ReviewRequest,
+        comments: &[NewLineComment],
     ) -> Result<Review> {
         let url = self.route(&format!(
             "/repos/{}/{}/pulls/{}/reviews",
@@ -287,12 +313,16 @@ impl Client {
         let (event, text) = match review {
             ReviewRequest::Approve { body } => ("APPROVE", body.as_ref()),
             ReviewRequest::RequestChanges { body } => ("REQUEST_CHANGES", Some(body)),
+            ReviewRequest::Comment { body } => ("COMMENT", Some(body)),
         };
         json.insert("event".to_owned(), event.into());
         if let Some(text) = text {
             json.insert("body".to_owned(), text.as_str().into());
         }
         json.insert("commit_id".to_owned(), commit.as_str().into());
+        if !comments.is_empty() {
+            todo!("ADR 0004, #18: the comments[] array of a Review")
+        }
         let answer = self
             .post(url, &serde_json::Value::Object(json), StatusCode::OK)
             .await?;

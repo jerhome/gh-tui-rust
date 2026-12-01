@@ -320,6 +320,14 @@ pub struct Pull {
     pub reviews: Vec<PullReview>,
     /// Conversation comments, served sorted by id. [`Pull::new`]: empty.
     pub comments: Vec<IssueComment>,
+    /// Line comments of the PR (JSON of "List review comments on a pull request", ADR 0004 § 2), served sorted by
+    /// id by `GET …/pulls/{n}/comments`; those of a [`ReviewState::Pending`] review are not served.
+    /// [`Pull::new`]: empty.
+    pub line_comments: Vec<PullReviewComment>,
+    /// Earlier heads still part of the PR (a normal push keeps them, a force-push does not), oldest first, each
+    /// with the files of that version. A Review's `commit_id` must be [`Pull::head_sha`] or one of these.
+    /// [`Pull::new`]: empty.
+    pub previous_heads: Vec<PullHead>,
 }
 
 impl Pull {
@@ -345,8 +353,88 @@ impl Pull {
             files: Vec::new(),
             reviews: Vec::new(),
             comments: Vec::new(),
+            line_comments: Vec::new(),
+            previous_heads: Vec::new(),
         }
     }
+
+    /// A new commit on the branch (ADR 0004 § 2): the current ([`Pull::head_sha`], [`Pull::files`]) goes to
+    /// [`Pull::previous_heads`], then `head_sha = sha`, `files = files`. Every Line comment with `line: Some`
+    /// becomes Outdated (`line = None`): the fake does not map lines across versions (simplification; GitHub
+    /// keeps a comment whose line did not change). Allowed under two binding conditions: no test asserts that a
+    /// comment published on the old commit stays under its line after a push; the 0.2 test guide warns that the
+    /// real GitHub keeps such a comment on an unchanged line. `sha` is not checked. Never panics.
+    pub fn push(&mut self, sha: &str, files: Vec<PullFile>) {
+        todo!("ADR 0004, #22: push {sha} ({} files)", files.len())
+    }
+
+    /// Same as [`Pull::push`], but the old head is dropped (not kept in [`Pull::previous_heads`]): a Review on it
+    /// then gets 422 `commit_id is not part of the pull request`. Never panics.
+    pub fn force_push(&mut self, sha: &str, files: Vec<PullFile>) {
+        todo!("ADR 0004, #22: force-push {sha} ({} files)", files.len())
+    }
+}
+
+/// One earlier version of a PR ([`Pull::previous_heads`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PullHead {
+    /// The commit of that version (40 lowercase hex digits by convention; not checked).
+    pub sha: String,
+    /// The changed files of that version, as [`Pull::files`] was then.
+    pub files: Vec<PullFile>,
+}
+
+/// A Line comment (JSON of "List review comments on a pull request", ADR 0004 § 2). Served fields: `id`,
+/// `node_id`, `pull_request_review_id`, `in_reply_to_id` (when `Some`), `diff_hunk` (`""`), `path`, `position`
+/// and `original_position` (`null`), `commit_id`, `original_commit_id`, `user`, `body`, `created_at`,
+/// `updated_at`, `html_url`, `pull_request_url`, `author_association` (`NONE`), `start_line`,
+/// `original_start_line`, `start_side` (`null`), `line`, `original_line`, `side`, `subject_type`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PullReviewComment {
+    /// `id`.
+    pub id: u64,
+    /// Served as `pull_request_review_id` (`null` when `None`).
+    pub review_id: Option<u64>,
+    /// Served as `in_reply_to_id` when `Some` (key absent otherwise).
+    pub in_reply_to_id: Option<u64>,
+    /// Author login; `None` serves `"user": null`.
+    pub author: Option<String>,
+    /// `body`.
+    pub body: String,
+    /// `path`.
+    pub path: String,
+    /// `subject_type`.
+    pub subject_type: SubjectType,
+    /// `side`.
+    pub side: Side,
+    /// `line`; `None` serves `"line": null` (Outdated, or a File comment).
+    pub line: Option<u32>,
+    /// `original_line`; `None` serves `null`.
+    pub original_line: Option<u32>,
+    /// `commit_id`, served as is.
+    pub commit_id: String,
+    /// `original_commit_id`, served as is.
+    pub original_commit_id: String,
+    /// Served as `created_at` and `updated_at`, as is.
+    pub created_at: String,
+}
+
+/// `side` of a Line comment, served `"LEFT"` / `"RIGHT"`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    /// `LEFT`: a removed line, numbered in the base version.
+    Left,
+    /// `RIGHT`: an added or context line, numbered in the head version.
+    Right,
+}
+
+/// `subject_type` of a Line comment, served `"line"` / `"file"`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SubjectType {
+    /// `line`: on a line of the diff.
+    Line,
+    /// `file`: on the whole file (written on the website).
+    File,
 }
 
 /// A changed file of a PR (JSON of "List pull requests files": `filename`, `previous_filename`, `status`,

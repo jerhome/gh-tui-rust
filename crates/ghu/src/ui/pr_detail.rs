@@ -256,9 +256,11 @@ impl View for PrDetailScreen {
                 )));
             }
             Some(Action::Comment) => return self.open_compose(Kind::Comment),
-            Some(Action::Approve) => return self.open_compose(Kind::Review(Verdict::Approve)),
+            Some(Action::Approve) => {
+                return self.open_compose(Kind::Review(Some(Verdict::Approve)));
+            }
             Some(Action::RequestChanges) => {
-                return self.open_compose(Kind::Review(Verdict::RequestChanges));
+                return self.open_compose(Kind::Review(Some(Verdict::RequestChanges)));
             }
             None => return Flow::Ignored,
         }
@@ -997,7 +999,10 @@ mod tests {
         assert_eq!(screen.pending, pending);
         assert!(!screen.to_end);
         // Another kind leaves it in place; the same kind takes it once.
-        assert_eq!(screen.take_draft(Kind::Review(Verdict::Approve)), None);
+        assert_eq!(
+            screen.take_draft(Kind::Review(Some(Verdict::Approve))),
+            None
+        );
         assert_eq!(
             screen.take_draft(Kind::Comment).as_deref(),
             Some("kept text")
@@ -1007,7 +1012,7 @@ mod tests {
         for text in ["first", "second"] {
             screen.signal(
                 Signal::Kept(Draft {
-                    kind: Kind::Review(Verdict::RequestChanges),
+                    kind: Kind::Review(Some(Verdict::RequestChanges)),
                     text: text.to_owned(),
                 }),
                 &mut shared,
@@ -1015,7 +1020,7 @@ mod tests {
         }
         assert_eq!(
             screen
-                .take_draft(Kind::Review(Verdict::RequestChanges))
+                .take_draft(Kind::Review(Some(Verdict::RequestChanges)))
                 .as_deref(),
             Some("second")
         );

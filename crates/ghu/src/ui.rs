@@ -15,17 +15,21 @@
 //!   confirming and publishing a Comment or a Review), `text_area.rs` (multi-line text field), `text.rs` (network
 //!   text made safe to draw, simple Markdown). A screen closes itself with [`Shared::pop`] and gives a [`Signal`]
 //!   to the screen below; a text field asks for the external editor with [`Shared::request_edit`].
+//! - ADR 0004 (#15-#24): `patch.rs` (numbering the lines of a patch), `unpublished.rs` (the Unpublished line
+//!   comments of the PR open in ghu, owned by the PR detail and shared with the Diff and the compose screens).
 
 mod compose;
 mod diff;
 mod keys;
 mod list;
+mod patch;
 mod pr_detail;
 mod pulls;
 mod render;
 mod repo_list;
 mod text;
 mod text_area;
+mod unpublished;
 
 use gh_client::{PullRequest, Repo};
 use ratatui::Frame;
@@ -103,6 +107,14 @@ pub(crate) enum Outcome {
     CommentPosted(gh_client::Result<gh_client::Comment>),
     /// [`gh_client::Client::post_review`] (#10).
     ReviewPosted(gh_client::Result<gh_client::Review>),
+    /// The Diff's load (ADR 0004 § 6, #16): `pull`, `pull_files`, `pull` again ([`diff::DiffPage`]). Replaces
+    /// [`Outcome::Files`], removed by T2.
+    #[expect(dead_code, reason = "ADR 0004: first sent by T2 (#16)")]
+    DiffPage(gh_client::Result<diff::DiffPage>),
+    /// [`gh_client::Client::line_comments`], for the Diff (ADR 0004 § 6, #16): its own request, so that a
+    /// failure leaves the patch readable.
+    #[expect(dead_code, reason = "ADR 0004: first sent by T2 (#16)")]
+    LineComments(gh_client::Result<Vec<gh_client::LineComment>>),
     /// The task panicked or was cancelled; show [`TASK_FAILED`].
     TaskFailed,
 }
@@ -286,6 +298,18 @@ pub(crate) trait View {
 
     /// Draws the screen's body in `area` (between header and footer). May place the cursor for a text field.
     fn render(&self, frame: &mut Frame<'_>, area: Rect);
+
+    /// Unpublished line comments this screen owns and would drop when closed (ADR 0004 § 3). Only the PR detail
+    /// owns them (the Diff and the compose screens borrow the same set and answer 0, so the sum over the stack
+    /// counts each once). Used by `App` to confirm before `q` or a Back that would close the owner (§ 6, T7).
+    /// Default: 0.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "ADR 0004: first called by App in T7 (#21)")
+    )]
+    fn unpublished(&self) -> usize {
+        0
+    }
 
     /// Receives a [`Signal`] after the screen above closed with [`Shared::pop`]. May call [`Shared::spawn`],
     /// [`Shared::notify`] and [`Shared::push`]; a [`Shared::pop`] made here is a bug (`debug_assert`, ignored in
@@ -757,9 +781,15 @@ mod tests {
     }
 
     #[test]
+    fn a_screen_owns_no_unpublished_line_comment_by_default() {
+        assert_eq!(Pusher.unpublished(), 0);
+        assert_eq!(Popper::default().unpublished(), 0);
+    }
+
+    #[test]
     fn the_debug_of_a_draft_shows_its_length_not_its_text() {
         let draft = Draft {
-            kind: compose::Kind::Review(gh_client::Verdict::RequestChanges),
+            kind: compose::Kind::Review(Some(gh_client::Verdict::RequestChanges)),
             text: "secret plan 日本".to_owned(),
         };
         let shown = format!("{draft:?}");

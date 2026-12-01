@@ -34,13 +34,17 @@ pub(crate) struct Target {
     pub(crate) head: CommitSha,
 }
 
-/// What is published.
+/// What is written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
     /// A conversation Comment.
     Comment,
-    /// A Review with this Verdict.
-    Review(Verdict),
+    /// A Review with this Verdict; `None`: a Review without Verdict (`s`, event `COMMENT`; ADR 0004, T4).
+    Review(Option<Verdict>),
+    /// An Unpublished line comment, kept in ghu, never published by this screen (ADR 0004 § 6, T4; its key is
+    /// given to `ComposeScreen::line_comment`).
+    #[expect(dead_code, reason = "ADR 0004: first built by T4 (#18)")]
+    LineComment,
 }
 
 /// Where the user is.
@@ -166,6 +170,7 @@ impl ComposeScreen {
         match self.kind {
             Kind::Comment => "comment",
             Kind::Review(_) => "review",
+            Kind::LineComment => todo!("ADR 0004, T4 (#18)"),
         }
     }
 
@@ -235,10 +240,10 @@ impl ComposeScreen {
             // An Approve may go without text.
             Err(Error::InvalidBody {
                 problem: BodyProblem::Blank,
-            }) if self.kind == Kind::Review(Verdict::Approve) => self.phase = Phase::Confirm,
+            }) if self.kind == Kind::Review(Some(Verdict::Approve)) => self.phase = Phase::Confirm,
             Err(Error::InvalidBody {
                 problem: BodyProblem::Blank,
-            }) if self.kind == Kind::Review(Verdict::RequestChanges) => {
+            }) if self.kind == Kind::Review(Some(Verdict::RequestChanges)) => {
                 shared.notify(Notice::Error("Request changes needs a text.".to_owned()))
             }
             Err(Error::InvalidBody {
@@ -272,7 +277,7 @@ impl ComposeScreen {
             // Only an Approve may go without text: it is sent without `body`.
             Err(Error::InvalidBody {
                 problem: BodyProblem::Blank,
-            }) if self.kind == Kind::Review(Verdict::Approve) => None,
+            }) if self.kind == Kind::Review(Some(Verdict::Approve)) => None,
             Err(error) => {
                 // Cannot happen (the text was checked and the Confirm phase does not edit it); stay safe.
                 self.phase = Phase::Writing;
@@ -297,9 +302,12 @@ impl ComposeScreen {
             }),
             (Kind::Review(verdict), body) => {
                 let request = match (verdict, body) {
-                    (Verdict::Approve, body) => ReviewRequest::Approve { body },
-                    (Verdict::RequestChanges, Some(body)) => ReviewRequest::RequestChanges { body },
-                    (Verdict::RequestChanges, None) => {
+                    (Some(Verdict::Approve), body) => ReviewRequest::Approve { body },
+                    (Some(Verdict::RequestChanges), Some(body)) => {
+                        ReviewRequest::RequestChanges { body }
+                    }
+                    (None, _) => todo!("ADR 0004, T4 (#18)"),
+                    (Some(Verdict::RequestChanges), None) => {
                         // Cannot happen (Ctrl-S refuses a blank text); stay safe.
                         self.phase = Phase::Writing;
                         self.error = Some("Request changes needs a text.".to_owned());
@@ -308,7 +316,11 @@ impl ComposeScreen {
                 };
                 let head = self.target.head.clone();
                 shared.spawn(async move {
-                    Outcome::ReviewPosted(client.post_review(&repo, number, &head, &request).await)
+                    Outcome::ReviewPosted(
+                        client
+                            .post_review(&repo, number, &head, &request, &[])
+                            .await,
+                    )
                 })
             }
             (Kind::Comment, None) => {
@@ -317,6 +329,7 @@ impl ComposeScreen {
                 self.error = Some("Write a text first.".to_owned());
                 return;
             }
+            (Kind::LineComment, _) => todo!("ADR 0004, T4 (#18)"),
         };
         self.phase = Phase::Publishing(id);
     }
@@ -376,6 +389,7 @@ impl ComposeScreen {
             match self.kind {
                 Kind::Comment => "Comment",
                 Kind::Review(_) => "Review",
+                Kind::LineComment => todo!("ADR 0004, T4 (#18)"),
             },
             self.target.repo,
             self.target.number
@@ -387,8 +401,9 @@ impl ComposeScreen {
             .collect();
         if let Kind::Review(verdict) = self.kind {
             lines.push(Line::from(match verdict {
-                Verdict::Approve => " Verdict: Approve",
-                Verdict::RequestChanges => " Verdict: Request changes",
+                Some(Verdict::Approve) => " Verdict: Approve",
+                Some(Verdict::RequestChanges) => " Verdict: Request changes",
+                None => todo!("ADR 0004, T4 (#18)"),
             }));
         }
         lines.push(Line::from(""));
@@ -429,8 +444,9 @@ impl View for ComposeScreen {
     fn title(&self) -> String {
         let what = match self.kind {
             Kind::Comment => "Comment",
-            Kind::Review(Verdict::Approve) => "Review: Approve",
-            Kind::Review(Verdict::RequestChanges) => "Review: Request changes",
+            Kind::Review(Some(Verdict::Approve)) => "Review: Approve",
+            Kind::Review(Some(Verdict::RequestChanges)) => "Review: Request changes",
+            Kind::Review(None) | Kind::LineComment => todo!("ADR 0004, T4 (#18)"),
         };
         format!("{} · {} · {what}", self.target.repo, self.target.number)
     }
@@ -483,7 +499,8 @@ impl View for ComposeScreen {
             }
             Outcome::ReviewPosted(Ok(_)) => {
                 let verdict = match self.kind {
-                    Kind::Review(Verdict::RequestChanges) => "Request changes",
+                    Kind::Review(Some(Verdict::RequestChanges)) => "Request changes",
+                    Kind::Review(None) => todo!("ADR 0004, T4 (#18)"),
                     _ => "Approve",
                 };
                 shared.notify(Notice::Info(format!("Review published: {verdict}.")));
@@ -613,8 +630,8 @@ mod tests {
         assert!(!keys::uses_reserved_key(&CONFIRM));
         for kind in [
             Kind::Comment,
-            Kind::Review(Verdict::Approve),
-            Kind::Review(Verdict::RequestChanges),
+            Kind::Review(Some(Verdict::Approve)),
+            Kind::Review(Some(Verdict::RequestChanges)),
         ] {
             let mut compose = screen(kind);
             for phase in [Phase::Writing, Phase::Confirm] {
@@ -728,7 +745,7 @@ mod tests {
     fn esc_after_a_failure_keeps_the_text_in_one_press() {
         for (kind, word) in [
             (Kind::Comment, "comment"),
-            (Kind::Review(Verdict::RequestChanges), "review"),
+            (Kind::Review(Some(Verdict::RequestChanges)), "review"),
         ] {
             let mut shared = test_shared();
             let mut compose = failed_screen(kind, "my text\nline 2");
@@ -930,7 +947,7 @@ mod tests {
     #[test]
     fn a_review_screen_takes_text_while_writing_and_q_is_text_there() {
         let mut shared = test_shared();
-        let mut compose = screen(Kind::Review(Verdict::RequestChanges));
+        let mut compose = screen(Kind::Review(Some(Verdict::RequestChanges)));
         assert!(compose.editing());
         compose.paste("some text", &mut shared);
         assert_eq!(compose.text.text(), "some text");
@@ -951,8 +968,8 @@ mod tests {
     fn ctrl_s_on_a_blank_text_depends_on_the_kind() {
         let ctrl_s = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL);
         for (kind, confirms) in [
-            (Kind::Review(Verdict::Approve), true),
-            (Kind::Review(Verdict::RequestChanges), false),
+            (Kind::Review(Some(Verdict::Approve)), true),
+            (Kind::Review(Some(Verdict::RequestChanges)), false),
             (Kind::Comment, false),
         ] {
             let mut shared = test_shared();
@@ -968,7 +985,7 @@ mod tests {
             message: String::new(),
         };
         let mut shared = test_shared();
-        let mut review = screen(Kind::Review(Verdict::Approve));
+        let mut review = screen(Kind::Review(Some(Verdict::Approve)));
         let id = shared.spawn(async { Outcome::TaskFailed });
         review.phase = Phase::Publishing(id);
         assert!(

@@ -455,7 +455,13 @@ async fn approve_and_request_changes_are_published_and_seen_by_the_next_get() {
     let sha = head_sha(&fake, "alice/notes", 2);
 
     let approved = client
-        .post_review(&target, pr(2), &sha, &ReviewRequest::Approve { body: None })
+        .post_review(
+            &target,
+            pr(2),
+            &sha,
+            &ReviewRequest::Approve { body: None },
+            &[],
+        )
         .await
         .expect("approve");
     assert_eq!(approved.state, ReviewState::Approved);
@@ -474,6 +480,7 @@ async fn approve_and_request_changes_are_published_and_seen_by_the_next_get() {
             &ReviewRequest::RequestChanges {
                 body: body("Needs tests"),
             },
+            &[],
         )
         .await
         .expect("request changes");
@@ -519,6 +526,7 @@ async fn an_approval_with_text_keeps_the_text() {
             &ReviewRequest::Approve {
                 body: Some(body("LGTM")),
             },
+            &[],
         )
         .await
         .expect("approve");
@@ -535,7 +543,13 @@ async fn a_pending_review_of_the_user_is_never_returned_even_after_publishing_el
     let sha = CommitSha::parse(&format!("{:040x}", 1)).expect("sha");
     let message = unprocessable(
         client
-            .post_review(&target, pr(1), &sha, &ReviewRequest::Approve { body: None })
+            .post_review(
+                &target,
+                pr(1),
+                &sha,
+                &ReviewRequest::Approve { body: None },
+                &[],
+            )
             .await,
     );
     assert!(message.contains("one pending review"), "{message}");
@@ -555,6 +569,7 @@ async fn publishing_on_an_archived_repo_is_forbidden_with_githubs_message() {
             pr(1),
             &detail.head_sha,
             &ReviewRequest::Approve { body: None },
+            &[],
         )
         .await;
     for result in [comment.map(|_| ()), review.map(|_| ())] {
@@ -584,7 +599,13 @@ async fn own_pr_is_refused_for_both_verdicts_with_distinct_messages() {
 
     let approve = unprocessable(
         client
-            .post_review(&target, pr(1), &sha, &ReviewRequest::Approve { body: None })
+            .post_review(
+                &target,
+                pr(1),
+                &sha,
+                &ReviewRequest::Approve { body: None },
+                &[],
+            )
             .await,
     );
     assert!(
@@ -598,6 +619,7 @@ async fn own_pr_is_refused_for_both_verdicts_with_distinct_messages() {
                 pr(1),
                 &sha,
                 &ReviewRequest::RequestChanges { body: body("no") },
+                &[],
             )
             .await,
     );
@@ -628,6 +650,7 @@ async fn a_review_on_a_closed_or_merged_pr_is_refused() {
                     pr(number),
                     &sha,
                     &ReviewRequest::Approve { body: None },
+                    &[],
                 )
                 .await,
         );
@@ -697,7 +720,13 @@ async fn every_error_of_the_seven_routes_hides_the_token() {
             .await
             .map(|_| ()),
         other_token
-            .post_review(&target, pr(2), &sha, &ReviewRequest::Approve { body: None })
+            .post_review(
+                &target,
+                pr(2),
+                &sha,
+                &ReviewRequest::Approve { body: None },
+                &[],
+            )
             .await
             .map(|_| ()),
     ];

@@ -827,6 +827,12 @@ l'élément sert) ; le lot nommé retire l'attribut dans le même commit que le 
 
 Rien dans `gh-client` ni `gh-fake` (éléments `pub` d'une bibliothèque, jamais signalés).
 
+**Note de la vague 0 (2026-12-01 18:38, `architecte`)** : un seul écart au tableau. `View::unpublished` porte dès
+la vague 0 `#[cfg_attr(not(test), expect(dead_code, …))]` (et non `#[expect(dead_code)]`), avec un test unitaire
+dans `ui.rs` (`a_screen_owns_no_unpublished_line_comment_by_default`, qui vérifie le défaut 0) : sans appel dans le
+build de test, la méthode y est signalée (`method unpublished is never used`, mesuré), et `ui.rs` est gelé pour T4.
+T4 n'a donc rien à changer dans `ui.rs` ; T7 retire l'attribut au premier appel depuis `App`.
+
 **Piège de `--all-targets`** : un élément appelé par un test unitaire (`#[cfg(test)]`) est utilisé dans le build
 de test, où l'`expect` n'est plus rempli (`unfulfilled_lint_expectations`), alors qu'il l'est dans le build
 normal. Règle : tout élément du tableau qu'un test unitaire appelle avant le lot qui le branche porte

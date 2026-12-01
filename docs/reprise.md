@@ -1,6 +1,6 @@
 # Point de reprise (versionné)
 
-Mis à jour le 2026-12-01 17:53.
+Mis à jour le 2026-12-01 18:40.
 
 ## État
 
@@ -20,11 +20,15 @@ Mis à jour le 2026-12-01 17:53.
 
 ## Prochaine action
 
-**2026-12-01 : 0.2 (Line comments) en flux mattpocock.** Grill fini (2 tours, défauts acceptés ; `GLOSSARY.md`
-805d6ae). Spec #14 ; tickets #15 à #24 (sous-issues, blocages natifs) : #15 T1 contrat ADR 0004 → #16 T2 Line
-comments publiés → #17 T3 curseur → #18 T4 écrire et publier sans Verdict → #19 à #22 (T5 à T8) en parallèle, #23
-T9 après T2 → #24 T10 aide et docs. Suite : `/mattpocock-skills:implement` (ou `implement-spec`) lancé par
-l'utilisateur, à partir de #15. Disque à 15 Go libres : nettoyer avant un agent qui compile.
+**2026-12-01 : 0.2 (Line comments) en flux mattpocock.** Grill fini (2 tours, défauts acceptés). Spec #14 ;
+tickets #15 à #24 (sous-issues, blocages natifs). **#15 fermé** : ADR 0004 acceptée (2 relectures opus ; décisions
+de l'utilisateur : une seule version de la PR pour les Unpublished line comments avec relecture en lecture seule,
+texte obligatoire pour `s`) et vague 0 (signatures, `todo!()` non atteignables ; fmt, clippy, 547 tests ; relectures
+Standards et Spec OK). **Prochaine action (par l'utilisateur) : `/mattpocock-skills:implement #16`** (T2) ; #23 (T9)
+peut aller en parallèle, fusionné avant #18 (T4). Notes pour les lots : chaque lot retire de ses commentaires de code
+les renvois aux lots (« T4 writes… », « removed by T2 ») en écrivant les corps ; à proposer à l'architecte en T4 : un
+type `LinePos { side, line }` (data clump) et des méthodes sur `Kind` au lieu de 5 `match` dans `compose.rs`.
+Disque : 14 Go libres ; l'utilisateur a accordé une exception (build < 1 Go) pour la vague 0 seulement : redemander.
 
 **2026-11-30 17:11 : 0.1 LIVRÉE.** `v0.1.0` publiée (Latest) :
 <https://github.com/jerhome/gh-tui-rust/releases/tag/v0.1.0>. Tag sur 840444b = rc.3 ; le job `promote` a republié

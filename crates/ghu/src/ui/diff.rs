@@ -18,6 +18,23 @@ use super::text::{clean, clusters};
 use super::{Flow, HelpRow, Outcome, RequestId, Shared, View, error_message};
 use crate::{KeyCode, KeyEvent, KeyModifiers};
 
+/// The Diff's load (ADR 0004 § 6, T2): `Client::pull`, then `pull_files`, then `pull` again, in one task
+/// ([`Outcome::DiffPage`]).
+///
+/// `head` is the common `head.sha` of both pulls, or `None` when it moved during the load (then `c` is refused:
+/// `The PR changed while loading: press r.`). `pull` is the second answer: the Diff computes its actions from
+/// it (state, archived) at each load. Owned by the Diff once received.
+#[derive(Debug)]
+#[expect(dead_code, reason = "ADR 0004: first built and read by T2 (#16)")]
+pub(crate) struct DiffPage {
+    /// The head both pulls agree on; `None` when it moved during the load.
+    pub(crate) head: Option<gh_client::CommitSha>,
+    /// The second `pull` answer.
+    pub(crate) pull: gh_client::PullDetail,
+    /// The changed files (`pull_files`), GitHub's order.
+    pub(crate) files: Vec<gh_client::FileChange>,
+}
+
 /// Columns of one `Left` / `Right` step.
 const HSTEP: usize = 8;
 /// Narrowest file list, in columns (borders included).

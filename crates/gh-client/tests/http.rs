@@ -993,19 +993,21 @@ fn a_review_request_knows_its_verdict() {
     let body = MessageBody::new("x").expect("body");
     assert_eq!(
         ReviewRequest::Approve { body: None }.verdict(),
-        Verdict::Approve
+        Some(Verdict::Approve)
     );
     assert_eq!(
         ReviewRequest::Approve {
             body: Some(body.clone())
         }
         .verdict(),
-        Verdict::Approve
+        Some(Verdict::Approve)
     );
     assert_eq!(
-        ReviewRequest::RequestChanges { body }.verdict(),
-        Verdict::RequestChanges
+        ReviewRequest::RequestChanges { body: body.clone() }.verdict(),
+        Some(Verdict::RequestChanges)
     );
+    // ADR 0004: a Review without Verdict.
+    assert_eq!(ReviewRequest::Comment { body }.verdict(), None);
 }
 
 #[tokio::test]
@@ -1297,7 +1299,7 @@ async fn post_review_decodes_a_200_and_sends_the_body_of_each_request() {
         body: MessageBody::new("fix it").expect("body"),
     };
     let review = client_at(&url)
-        .post_review(&name("alice/notes"), pr(7), &sha(), &request)
+        .post_review(&name("alice/notes"), pr(7), &sha(), &request, &[])
         .await
         .expect("review");
     assert_eq!(
@@ -1333,6 +1335,7 @@ async fn post_review_expects_200_and_a_submitted_review() {
                 pr(1),
                 &sha(),
                 &ReviewRequest::Approve { body: None },
+                &[],
             )
             .await
             .expect_err(&label);
@@ -1387,7 +1390,7 @@ async fn post_review_bodies_carry_event_commit_id_and_omit_a_missing_body() {
     for request in &requests {
         // 404 from the fake in this wave: only what the client sent is checked.
         let _ = client
-            .post_review(&name("alice/notes"), pr(7), &sha(), request)
+            .post_review(&name("alice/notes"), pr(7), &sha(), request, &[])
             .await;
     }
     let posts = post_requests(&fake);
@@ -1479,7 +1482,7 @@ async fn call(client: &Client, label: &str) -> Result<(), Error> {
         "pull_files" => client.pull_files(&repo, pr(7)).await.map(drop),
         "post_comment" => client.post_comment(&repo, pr(7), &body).await.map(drop),
         "post_review" => client
-            .post_review(&repo, pr(7), &sha(), &approve)
+            .post_review(&repo, pr(7), &sha(), &approve, &[])
             .await
             .map(drop),
         other => panic!("unknown route {other}"),
@@ -1576,6 +1579,7 @@ async fn an_echoed_token_is_masked_in_publication_errors() {
                 pr(1),
                 &sha(),
                 &ReviewRequest::Approve { body: None },
+                &[],
             )
             .await
             .expect_err(kind);

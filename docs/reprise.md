@@ -34,8 +34,8 @@ de l'utilisateur). PR d'essai : #12 fusionnée (README sans tableaux des touches
   pour une branche `test/*` avec PR), rien pour une modification de doc seule (`**.md`, `docs/**`, `LICENSE`).
   Une branche `wip-*` avec une PR passe encore deux fois (cas rare, gardé).
 - ✅ Ménage (2026-12-01) : worktree `../gh-tui-rust-rc2` retiré, branches `wip-0.1-rc2` et `wip-0.1-rc3-release`
-  supprimées (locales et sur origin). Restent, toutes déjà dans `main` : 10 branches `wip-*` locales, dont 4 aussi
-  sur origin, et `test/pr-bidon-c5-c6` sur origin (PR #13 fermée). Issue #1 fermée le 2026-11-30.
+  supprimées (locales et sur origin), puis les 10 autres branches `wip-*` déjà dans `main` (accord de
+  l'utilisateur) : il ne reste que `main`, en local comme sur origin. Issue #1 fermée le 2026-11-30.
 - Prochaine fiche d'essai : numéro de PR à chaque étape où il change ; dire où apparaît chaque message.
 - Ensuite : 0.2 (commentaires sur une ligne du diff, `docs/roadmap.md`) ; rétro si l'utilisateur la demande.
 

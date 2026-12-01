@@ -54,14 +54,16 @@ _Avoid_: Review comment, inline comment, note
 **Unpublished line comment**:
 A line comment written in ghu and kept there, for the PR open in ghu, until a review publishes it or the user
 discards it; GitHub never sees it before.
+All the unpublished line comments of a PR are written on the same version of the PR. Once the PR has changed,
+they are published (on that version) or discarded before any line comment is written on the new version.
 _Avoid_: Pending line comment, draft comment (confusable with Pending review and Draft PR)
 
 **Outdated line comment**:
 A published line comment whose line is no longer in the PR's current diff; ghu hides it and only counts it.
 
 **Review**:
-What a user publishes on a PR in one go: an optional body, any number of line comments, and at most one verdict
-(Request changes needs a body).
+What a user publishes on a PR in one go: an optional body, any number of line comments, and at most one verdict.
+Request changes needs a body, and so does a review without verdict (GitHub's documented rule).
 _Avoid_: Approval (for the whole act), feedback
 
 **Verdict**:

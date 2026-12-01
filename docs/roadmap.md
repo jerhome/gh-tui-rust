@@ -23,5 +23,5 @@
 | Version | Contenu | Processus |
 |---|---|---|
 | 0.1 | Outil suffisant pour faire une revue : liste des repos (repos épinglés compris) ; PRs d'un repo (ouvertes, filtre fermées / fusionnées) ; détail d'une PR (description, état, verdicts et conversation en lecture) ; diff dans la TUI ; Comment ; Review (Approve / Request changes), avec confirmation ; rafraîchissement manuel et après publication | À découper (to-spec, to-tickets) ; essai réel par l'utilisateur |
-| 0.2 | Commentaires sur une ligne du diff, publiés en une seule revue | — |
+| 0.2 | Commentaires sur une ligne du diff, publiés en une seule revue | Spec #14, tickets #15 à #24, ADR 0004 (proposée) ; essai réel par l'utilisateur |
 | plus tard | Checks (CI) et commits dans le détail ; écran « mes PRs » ; grosses PRs (échelle) ; fils de discussion (répondre, résoudre) ; commentaire sur une plage de lignes ; revues en attente (pending) | À décider |

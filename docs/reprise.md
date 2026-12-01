@@ -1,6 +1,6 @@
 # Point de reprise (versionné)
 
-Mis à jour le 2026-11-30 17:11.
+Mis à jour le 2026-12-01 17:29.
 
 ## État
 
@@ -33,9 +33,9 @@ de l'utilisateur). PR d'essai : #12 fusionnée (README sans tableaux des touches
 - ✅ Correctif de CI (2026-11-30) : push limité à `main` et `wip-*` (plus de passage au push d'un tag ni en double
   pour une branche `test/*` avec PR), rien pour une modification de doc seule (`**.md`, `docs/**`, `LICENSE`).
   Une branche `wip-*` avec une PR passe encore deux fois (cas rare, gardé).
-- Ménage (refusé au contrôle des permissions, à faire par l'utilisateur ou avec son accord) : worktree
-  `../gh-tui-rust-rc2`, branches fusionnées `wip-0.1-rc2` et `wip-0.1-rc3-release` (locales et sur origin).
-  Issue #1 fermée le 2026-11-30.
+- ✅ Ménage (2026-12-01) : worktree `../gh-tui-rust-rc2` retiré, branches `wip-0.1-rc2` et `wip-0.1-rc3-release`
+  supprimées (locales et sur origin). Restent, toutes déjà dans `main` : 10 branches `wip-*` locales, dont 4 aussi
+  sur origin, et `test/pr-bidon-c5-c6` sur origin (PR #13 fermée). Issue #1 fermée le 2026-11-30.
 - Prochaine fiche d'essai : numéro de PR à chaque étape où il change ; dire où apparaît chaque message.
 - Ensuite : 0.2 (commentaires sur une ligne du diff, `docs/roadmap.md`) ; rétro si l'utilisateur la demande.
 

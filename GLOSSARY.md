@@ -46,8 +46,22 @@ _Avoid_: Patch, changeset
 A message added to a PR's conversation, carrying no verdict.
 _Avoid_: General comment, note, reply
 
+**Line comment**:
+A message attached to one line of one file in a PR's diff: an added, removed or context line of a hunk.
+It is published only as part of a review.
+_Avoid_: Review comment, inline comment, note
+
+**Unpublished line comment**:
+A line comment written in ghu and kept there, for the PR open in ghu, until a review publishes it or the user
+discards it; GitHub never sees it before.
+_Avoid_: Pending line comment, draft comment (confusable with Pending review and Draft PR)
+
+**Outdated line comment**:
+A published line comment whose line is no longer in the PR's current diff; ghu hides it and only counts it.
+
 **Review**:
-A verdict on a PR, published at once, with an optional body (mandatory for Request changes).
+What a user publishes on a PR in one go: an optional body, any number of line comments, and at most one verdict
+(Request changes needs a body).
 _Avoid_: Approval (for the whole act), feedback
 
 **Verdict**:

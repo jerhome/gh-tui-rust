@@ -4,9 +4,10 @@ status: accepted
 
 # Détail d'une PR, diff, Comment, Review et saisie dans l'éditeur externe
 
-Statut : **acceptée** (2026-11-27 11:45). Proposée le 2026-11-26 17:07, amendée le 2026-11-27 d'après la relecture
-`.claude/rv-adr-0003.md` (4 majeurs, 7 mineurs) ; seconde relecture OK avec trois mineurs (n1 mode `keep` du faux
-éditeur, n2 départ de la vague 2, n3 seuil `ReturnedAtOnce` réglable), corrigés à l'acceptation.
+Statut : **acceptée** (2026-11-27 11:45). Proposée le 2026-11-26 17:07, amendée le 2026-11-27 d'après une
+première relecture (4 majeurs, 7 mineurs ; rapport non versionné, supprimé le 2026-12-01) ; seconde relecture OK
+avec trois mineurs (n1 mode `keep` du faux éditeur, n2 départ de la vague 2, n3 seuil `ReturnedAtOnce` réglable),
+corrigés à l'acceptation.
 **Amendée le 2026-11-27 (12:49)** d'après les relectures de #8 (Comment) : § 3 (`Signal::Kept`, `Draft`), § 4 (texte
 gardé après un échec, publication incertaine, touches de Confirm et de Publishing, titre `Files (<N>)` du Diff),
 lignes tui-compose et tui-review des Lots. Choix réversibles, internes à `ghu`.

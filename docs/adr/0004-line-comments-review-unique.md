@@ -895,6 +895,18 @@ Recouvrements restants et parade :
 `ghu/src/ui/pr_detail.rs` → vague 0 (`Kind`), T9, puis T4 ; `docs/` → architecte et session principale (T10 :
 `docs/guide-essai-0.2.md` seulement).
 
+**Note de #17 (2026-12-02, T3, session principale)** : deux décisions de la session principale (choix réversibles,
+signalés à l'utilisateur).
+
+- **Écart accepté aux règles des lots** (`ghu/tests/support/mod.rs` : personne) : T3 y a ajouté
+  `Harness::reversed_rows` (rangées surlignées), impossible ailleurs car le champ `ui` du harnais est privé. Pour
+  les lots suivants (T4, puis T5 ‖ T6 ‖ T7 ‖ T8) : un outil de harnais reste **demandé dans le rapport**, et la
+  session principale l'ajoute à `support/mod.rs` entre deux lots, jamais un lot en parallèle d'un autre ;
+  `reversed_rows` est disponible.
+- **Curseur (§ 6, précision)** : quand le curseur arrive sur la première ligne du patch, la vue remonte tout en haut,
+  pour montrer les rangées d'information au-dessus du patch (et plus tard celles de T8) ; ailleurs, la vue bouge le
+  moins possible pour garder la rangée du curseur visible.
+
 ## Risques
 
 | Risque | Déclencheur | Détection | Parade | Retour arrière |

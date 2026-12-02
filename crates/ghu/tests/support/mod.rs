@@ -247,6 +247,26 @@ impl Harness {
         lines.join("\n")
     }
 
+    /// Draws, then returns the text of every screen row that has reversed cells (the highlighted rows): for
+    /// each, the symbols of its reversed cells only, spaces included (so the width of a highlight is visible).
+    pub fn reversed_rows(&mut self) -> Vec<String> {
+        self.ui.draw().expect("TestBackend never fails");
+        let buffer = self.ui.terminal().backend().buffer();
+        let area = buffer.area;
+        let mut rows = Vec::new();
+        for y in area.top()..area.bottom() {
+            let text: String = (area.left()..area.right())
+                .map(|x| &buffer[(x, y)])
+                .filter(|cell| cell.modifier.contains(ratatui::style::Modifier::REVERSED))
+                .map(|cell| cell.symbol())
+                .collect();
+            if !text.is_empty() {
+                rows.push(text);
+            }
+        }
+        rows
+    }
+
     /// Applies background results until the screen contains `needle`; panics after [`WAIT`] with the screen.
     pub async fn wait_for(&mut self, needle: &str) {
         self.wait_until(&format!("{needle:?} on screen"), |screen| {

@@ -83,7 +83,7 @@ const TABLE: [Binding<Action>; 9] = [
     },
     Binding {
         label: "Up/k",
-        what: "Scroll up",
+        what: "Previous line",
         action: Action::Up,
         keys: &[
             (KeyCode::Up, KeyModifiers::NONE),
@@ -92,7 +92,7 @@ const TABLE: [Binding<Action>; 9] = [
     },
     Binding {
         label: "Down/j",
-        what: "Scroll down",
+        what: "Next line",
         action: Action::Down,
         keys: &[
             (KeyCode::Down, KeyModifiers::NONE),
@@ -180,9 +180,12 @@ pub(crate) struct DiffScreen {
     pending_comments: Option<RequestId>,
     /// Index of the selected file (always valid for a loaded list, brought back within by every use).
     selected: usize,
-    /// First patch row shown, and first column shown. May exceed the bounds measured by the last render: every
-    /// use brings them back within.
-    scroll: usize,
+    /// The line of the patch the cursor is on (0-based, never a comment row); brought back within the patch by
+    /// every use.
+    cursor: usize,
+    /// First row shown, and first column shown. May exceed the bounds measured by the last render: every use
+    /// brings them back within. The render moves `scroll` the least that keeps the cursor row in view.
+    scroll: Cell<usize>,
     hscroll: usize,
     /// Measured by the last render (key handling has no frame): largest useful `scroll`, largest useful
     /// `hscroll`, rows of the patch view, first row of the file list shown.
@@ -212,6 +215,8 @@ struct FileRows {
     rows: Vec<Row>,
     /// Columns of the longest patch line (once cleaned).
     longest: usize,
+    /// Lines in the patch.
+    patch_lines: usize,
     /// The width the notices were wrapped to.
     width: usize,
 }
@@ -233,7 +238,8 @@ impl DiffScreen {
             pending_page: None,
             pending_comments: None,
             selected: 0,
-            scroll: 0,
+            cursor: 0,
+            scroll: Cell::new(0),
             hscroll: 0,
             max_scroll: Cell::new(0),
             max_hscroll: Cell::new(0),
@@ -272,7 +278,8 @@ impl DiffScreen {
         }
     }
 
-    /// Moves the selection by `step` (-1 or 1), stopping at both ends; a move resets the scrolling.
+    /// Moves the selection by `step` (-1 or 1), stopping at both ends; a move puts the cursor and the view back at
+    /// the top.
     fn select(&mut self, step: isize) {
         let last = self.files().len().saturating_sub(1);
         let next = self
@@ -283,20 +290,45 @@ impl DiffScreen {
         if next != self.selected {
             self.layout.take();
             self.selected = next;
-            self.scroll = 0;
-            self.hscroll = 0;
+            self.reset_view();
         }
     }
 
-    fn scroll_down(&mut self, rows: usize) {
-        self.scroll = self.scroll.saturating_add(rows).min(self.max_scroll.get());
+    /// Puts the cursor and the view (both axes) back at the top.
+    fn reset_view(&mut self) {
+        self.cursor = 0;
+        self.scroll.set(0);
+        self.hscroll = 0;
     }
 
-    fn scroll_up(&mut self, rows: usize) {
-        self.scroll = self.scroll.min(self.max_scroll.get()).saturating_sub(rows);
+    /// Lines in the patch of the selected file (0 without a patch): read from the rows kept by the last frame when
+    /// they are those of the file, counted otherwise (before the first frame, or after a change that dropped them).
+    fn patch_lines(&self) -> usize {
+        if let Some((index, layout)) = &*self.layout.borrow()
+            && *index == self.selected
+        {
+            return layout.patch_lines;
+        }
+        self.files()
+            .get(self.selected)
+            .and_then(|file| file.patch.as_deref())
+            .map_or(0, |patch| patch.lines().count())
     }
 
-    /// A page of scrolling: the rows of the view but one, so the last line stays in view.
+    /// Moves the cursor down by `lines`, stopping at the last line of the patch.
+    fn cursor_down(&mut self, lines: usize) {
+        let last = self.patch_lines().saturating_sub(1);
+        self.cursor = self.cursor.min(last).saturating_add(lines).min(last);
+    }
+
+    /// Moves the cursor up by `lines`, stopping at the first line of the patch.
+    fn cursor_up(&mut self, lines: usize) {
+        let last = self.patch_lines().saturating_sub(1);
+        self.cursor = self.cursor.min(last).saturating_sub(lines);
+    }
+
+    /// A page of cursor: the rows of the view but one. Only the cursor moves; the next frame scrolls the view to keep
+    /// it in sight.
     fn page_rows(&self) -> usize {
         self.page.get().saturating_sub(1).max(1)
     }
@@ -312,8 +344,7 @@ impl DiffScreen {
             Some(index) => self.selected = index,
             None => {
                 self.selected = self.selected.min(files.len().saturating_sub(1));
-                self.scroll = 0;
-                self.hscroll = 0;
+                self.reset_view();
             }
         }
         self.layout.take();
@@ -354,10 +385,10 @@ impl View for DiffScreen {
         match keys::lookup(&TABLE, key) {
             Some(Action::Next) => self.select(1),
             Some(Action::Previous) => self.select(-1),
-            Some(Action::Up) => self.scroll_up(1),
-            Some(Action::Down) => self.scroll_down(1),
-            Some(Action::PageUp) => self.scroll_up(self.page_rows()),
-            Some(Action::PageDown) => self.scroll_down(self.page_rows()),
+            Some(Action::Up) => self.cursor_up(1),
+            Some(Action::Down) => self.cursor_down(1),
+            Some(Action::PageUp) => self.cursor_up(self.page_rows()),
+            Some(Action::PageDown) => self.cursor_down(self.page_rows()),
             Some(Action::Left) => {
                 self.hscroll = self
                     .hscroll
@@ -525,7 +556,21 @@ impl DiffScreen {
         let max_hscroll = layout.longest.saturating_sub(text_width);
         self.max_scroll.set(max_scroll);
         self.max_hscroll.set(max_hscroll);
-        let scroll = self.scroll.min(max_scroll);
+        let cursor = self.cursor.min(layout.patch_lines.saturating_sub(1));
+        let mut scroll = self.scroll.get().min(max_scroll);
+        let cursor_row = layout
+            .rows
+            .iter()
+            .position(|row| matches!(row, Row::Patch { index, .. } if *index == cursor));
+        if let Some(at) = cursor_row {
+            if at < scroll {
+                // The first line shows the notices above it too.
+                scroll = if cursor == 0 { 0 } else { at };
+            } else if at >= scroll + rows {
+                scroll = (at + 1 - rows).min(max_scroll);
+            }
+        }
+        self.scroll.set(scroll);
         let hscroll = self.hscroll.min(max_hscroll);
         let window = || layout.rows.iter().skip(scroll).take(rows);
         // The patch rows of the window are consecutive lines of the patch: walk the patch once from the first.
@@ -536,12 +581,26 @@ impl DiffScreen {
         let mut raw_lines = patch.lines().skip(first_line.unwrap_or(0));
         let lines: Vec<Line<'static>> = window()
             .map(|row| match row {
-                Row::Patch { .. } => row_line(row, raw_lines.next().unwrap_or(""), hscroll, width),
+                Row::Patch { index, .. } => {
+                    let line = row_line(row, raw_lines.next().unwrap_or(""), hscroll, width);
+                    if *index == cursor {
+                        highlighted(line, width)
+                    } else {
+                        line
+                    }
+                }
                 _ => row_line(row, "", hscroll, width),
             })
             .collect();
         frame.render_widget(Paragraph::new(lines), body);
     }
+}
+
+/// `line` reversed over the whole `width` of the pane, not just over its text.
+fn highlighted(mut line: Line<'static>, width: usize) -> Line<'static> {
+    let pad = width.saturating_sub(line.width());
+    line.spans.push(Span::raw(" ".repeat(pad)));
+    line.reversed()
 }
 
 /// The rows of a file: its notices, then each line of `patch` followed by the published Line comments under it
@@ -576,7 +635,9 @@ fn build_layout(
         push_notice(&mut rows, &text, false, width);
     }
     let mut longest = 0;
+    let mut patch_lines = 0;
     for (index, raw) in patch.lines().enumerate() {
+        patch_lines += 1;
         longest = longest.max(cols_of(&clean(raw)));
         let here = under.get(&index);
         rows.push(Row::Patch {
@@ -600,6 +661,7 @@ fn build_layout(
     FileRows {
         rows,
         longest,
+        patch_lines,
         width,
     }
 }
@@ -948,7 +1010,7 @@ mod tests {
             files,
         );
         screen.select(1);
-        screen.scroll = 3;
+        screen.scroll.set(3);
         // "b.rs" moved to the end: still selected, scroll kept.
         let reordered = fetch(vec![
             PullFile::modified("a.rs", "+a"),
@@ -957,11 +1019,11 @@ mod tests {
         ])
         .await;
         screen.set_files(reordered);
-        assert_eq!((screen.selected, screen.scroll), (2, 3));
+        assert_eq!((screen.selected, screen.scroll.get()), (2, 3));
         // "b.rs" is gone: the index stays within the list and the scroll is reset.
         let shorter = fetch(vec![PullFile::modified("a.rs", "+a")]).await;
         screen.set_files(shorter);
-        assert_eq!((screen.selected, screen.scroll), (0, 0));
+        assert_eq!((screen.selected, screen.scroll.get()), (0, 0));
         screen.set_files(Vec::new());
         assert_eq!(screen.selected, 0);
     }
@@ -1149,7 +1211,9 @@ mod tests {
         ])
         .await;
         for (selected, scroll, hscroll) in [(0, 0, 0), (1, 5, 5), (2, 1000, 1000), (99, 99, 99)] {
-            (screen.selected, screen.scroll, screen.hscroll) = (selected, scroll, hscroll);
+            (screen.selected, screen.hscroll) = (selected, hscroll);
+            screen.scroll.set(scroll);
+            screen.cursor = scroll;
             for width in [0, 1, 2, 5, 23, 24, 25, 40, 100] {
                 for height in [0, 1, 2, 3, 4, 10, 30] {
                     draw(&screen, width, height);

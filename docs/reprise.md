@@ -1,6 +1,6 @@
 # Point de reprise (versionné)
 
-Mis à jour le 2026-12-02 16:14.
+Mis à jour le 2026-12-02 16:52.
 
 ## État
 
@@ -20,11 +20,18 @@ Mis à jour le 2026-12-02 16:14.
 
 ## Prochaine action
 
+**2026-12-02 16:52 : #17 (T3) FERMÉ, fusionné dans `main`.** Curseur de ligne du Diff (`Up/k`, `Down/j`, `PgUp`,
+`PgDn`, vue qui suit au rendu, `n` / `p` en haut, défilement horizontal inchangé), tests dans
+`tests/diff_cursor.rs`. `qa` OK ; relectures Standards et Spec À CORRIGER puis 2e tour OK. ADR 0004 : note de #17
+(`Harness::reversed_rows` accepté dans `tests/support/mod.rs` ; pour T4 à T8, un outil de harnais est demandé dans
+le rapport et ajouté par la session principale entre deux lots ; 1re ligne → vue tout en haut). **Prochaine action
+(par l'utilisateur)** : `/mattpocock-skills:implement #23` (T9, à fusionner avant #18) ou `#18` (T4).
+Branches `wip-16` et `wip-17` fusionnées, à supprimer au prochain ménage.
+
 **2026-12-02 16:14 : #16 (T2) FERMÉ, fusionné dans `main`.** Lancé par l'utilisateur (`/mattpocock-skills:implement #16`) ;
 trois `dev` en parallèle, `qa` OK, relectures Standards OK et Spec À CORRIGER (message d'erreur coupé) → corrigé
 (rangées d'erreur et d'information à la ligne, choix réversible tranché par la session principale), relecture courte
-OK. **Prochaine action (par l'utilisateur)** : `/mattpocock-skills:implement #17` (T3, curseur de ligne) ou #23 (T9),
-#23 fusionné avant #18. Mineurs notés pour plus tard : fixture `review_comments.json` écrite de mémoire, à recopier
+OK. Suite : #17 (fait). Mineurs notés pour plus tard : fixture `review_comments.json` écrite de mémoire, à recopier
 de l'exemple OpenAPI (« List review comments », `in_reply_to_id` attendu) ; tests de bout en bout dans
 `tests/diff.rs` au lieu de `tests/line_comments_read.rs` (écart à l'ADR 0004, sans conséquence) ; test de
 robustesse de `patch.rs` sur un patch écrit à la main au lieu de celui de la démo ; tests `http` et

@@ -29,15 +29,6 @@ fn file(
     }
 }
 
-/// A modified file with a patch of added lines `+<prefix> <n>` (n from 1 to `count`, three digits).
-fn long_file(path: &str, prefix: &str, count: usize) -> PullFile {
-    let patch = (1..=count)
-        .map(|n| format!("+{prefix} {n:03}"))
-        .collect::<Vec<_>>()
-        .join("\n");
-    PullFile::modified(path, &patch)
-}
-
 /// A state with the single repo `alice/notes` and its PR #1 changing `files`.
 fn state_with(files: Vec<PullFile>) -> State {
     let mut state = State::new(User {
@@ -179,99 +170,6 @@ async fn n_and_p_move_the_selection_and_stop_at_both_ends() {
         screen.contains("> M +1 -0 a.rs") && screen.contains("+in a"),
         "{screen}"
     );
-}
-
-#[tokio::test]
-async fn changing_file_resets_the_scroll() {
-    let state = state_with(vec![
-        long_file("a.rs", "row", 100),
-        long_file("b.rs", "other", 100),
-    ]);
-    let mut app = open_diff(state).await;
-    app.wait_for("+row 001").await;
-    press_times(&mut app, KeyCode::Char('j'), 10);
-    assert!(!app.screen().contains("+row 001"));
-    app.press(KeyCode::Char('n'));
-    let screen = app.screen();
-    assert!(screen.contains("+other 001"), "{screen}");
-    app.press(KeyCode::Char('p'));
-    let screen = app.screen();
-    assert!(screen.contains("+row 001"), "{screen}");
-}
-
-#[tokio::test]
-async fn n_after_the_last_and_p_before_the_first_keep_the_scroll() {
-    let state = state_with(vec![
-        long_file("a.rs", "row", 100),
-        long_file("b.rs", "other", 100),
-    ]);
-    let mut app = open_diff(state).await;
-    app.wait_for("+row 001").await;
-    // Before the first file: nothing moves, so the scroll is kept.
-    press_times(&mut app, KeyCode::Char('j'), 10);
-    app.press(KeyCode::Char('p'));
-    let screen = app.screen();
-    assert!(
-        !screen.contains("+row 001") && screen.contains("+row 011"),
-        "p before the first reset the scroll: {screen}"
-    );
-    // After the last file: same.
-    app.press(KeyCode::Char('n'));
-    app.wait_for("+other 001").await;
-    press_times(&mut app, KeyCode::Char('j'), 10);
-    app.press(KeyCode::Char('n'));
-    let screen = app.screen();
-    assert!(
-        !screen.contains("+other 001") && screen.contains("+other 011"),
-        "n after the last reset the scroll: {screen}"
-    );
-    // The selection is still the last file: p goes to the first one.
-    app.press(KeyCode::Char('p'));
-    let screen = app.screen();
-    assert!(screen.contains("+row 001"), "{screen}");
-}
-
-#[tokio::test]
-async fn vertical_scroll_by_line_and_page_is_bounded() {
-    let mut app = open_diff(state_with(vec![long_file("a.rs", "row", 100)])).await;
-    app.wait_for("+row 001").await;
-    let screen = app.screen();
-    assert!(!screen.contains("+row 100"), "{screen}");
-    app.press(KeyCode::Char('k'));
-    assert!(app.screen().contains("+row 001"), "k at the top");
-    app.press(KeyCode::Char('j'));
-    let screen = app.screen();
-    assert!(
-        !screen.contains("+row 001") && screen.contains("+row 002"),
-        "{screen}"
-    );
-    app.press(KeyCode::Down);
-    assert!(app.screen().contains("+row 003") && !app.screen().contains("+row 002"));
-    app.press(KeyCode::Up);
-    assert!(app.screen().contains("+row 002") && !app.screen().contains("+row 001"));
-    app.press(KeyCode::PageDown);
-    let screen = app.screen();
-    assert!(
-        !screen.contains("+row 002") && screen.contains("+row 026"),
-        "{screen}"
-    );
-    // To the end: the last row is shown, with the screen full of rows, and one more key changes nothing.
-    press_times(&mut app, KeyCode::PageDown, 10);
-    let end = app.screen();
-    assert!(
-        end.contains("+row 100") && end.contains("+row 080"),
-        "{end}"
-    );
-    app.press(KeyCode::Char('j'));
-    assert_eq!(app.screen(), end, "j at the end");
-    app.press(KeyCode::PageUp);
-    let screen = app.screen();
-    assert!(
-        !screen.contains("+row 100") && screen.contains("+row 076"),
-        "{screen}"
-    );
-    press_times(&mut app, KeyCode::PageUp, 10);
-    assert!(app.screen().contains("+row 001"));
 }
 
 /// A patch of one long added line: `+00-01-…-29-` (91 columns).

@@ -12,8 +12,8 @@ use url::Url;
 use crate::link::next_link;
 use crate::status::{classify, redact};
 use crate::wire::{
-    decode_comment, decode_comments, decode_files, decode_pull_detail, decode_pulls, decode_repo,
-    decode_repos, decode_review, decode_reviews, decode_user,
+    decode_comment, decode_comments, decode_files, decode_line_comments, decode_pull_detail,
+    decode_pulls, decode_repo, decode_repos, decode_review, decode_reviews, decode_user,
 };
 use crate::{
     Affiliation, ApiBase, Comment, CommitSha, Error, FileChange, LineComment, MessageBody,
@@ -264,7 +264,7 @@ impl Client {
     }
 
     /// `GET /repos/{owner}/{repo}/pulls/{number}/comments?per_page=100`: the published Line comments of the PR,
-    /// every page, GitHub's order (`id` increasing), deduplicated by `id` (ADR 0004 § 1, #16).
+    /// every page, GitHub's order (`id` increasing), deduplicated by `id` (ADR 0004 § 1).
     ///
     /// Lenient decoding (a Line comment never makes the list fail for a field ghu can do without): `side` absent
     /// or null → [`crate::Side::Right`] (the schema's default); `line` absent, null, 0 or above `u32::MAX` →
@@ -279,7 +279,14 @@ impl Client {
         repo: &RepoName,
         number: PrNumber,
     ) -> Result<Vec<LineComment>> {
-        todo!("ADR 0004, #16: GET …/pulls/{{number}}/comments ({repo} {number})")
+        let url = self.list_route(repo, number, "pulls", "comments")?;
+        let secret = self.token.expose();
+        self.paginate(
+            url,
+            |body| decode_line_comments(body, secret),
+            |comment| comment.id,
+        )
+        .await
     }
 
     /// `POST /repos/{owner}/{repo}/pulls/{number}/reviews` with

@@ -3,8 +3,8 @@
 //! by the next GET; errors are classified and never carry the token.
 
 use gh_client::{
-    ApiBase, BodyProblem, Client, CommitSha, Error, FileStatus, Mergeable, MessageBody, PrNumber,
-    PrState, RepoName, ReviewRequest, ReviewState, Token,
+    Anchor, ApiBase, BodyProblem, Client, CommitSha, Error, FileStatus, Mergeable, MessageBody,
+    PrNumber, PrState, RepoName, ReviewRequest, ReviewState, Side, Token,
 };
 use gh_fake::{FakeGitHub, IssueComment, Method, PullFile, PullReview, State};
 use gh_fake::{PullState, ReviewState as FakeReviewState};
@@ -233,6 +233,68 @@ async fn reviews_ignore_pending_and_decode_the_demo_reviews_in_order() {
     assert_eq!(
         reviews[0].submitted_at.as_ref().map(|t| t.as_str()),
         Some("2026-03-01T10:00:00Z")
+    );
+}
+
+#[tokio::test]
+async fn line_comments_decode_the_demo_comments_in_id_order() {
+    let (_fake, client) = start(|_| {}).await;
+    let comments = client
+        .line_comments(&repo("alice/notes"), pr(1))
+        .await
+        .expect("line comments");
+    let ids: Vec<u64> = comments.iter().map(|c| c.id).collect();
+    assert_eq!(ids, [301, 302, 303, 304, 305]);
+    let line = |n: u32| std::num::NonZeroU32::new(n).expect("line");
+    let anchors: Vec<Anchor> = comments.iter().map(|c| c.anchor).collect();
+    assert_eq!(
+        anchors,
+        [
+            Anchor::Line {
+                side: Side::Right,
+                line: line(2)
+            },
+            Anchor::Line {
+                side: Side::Right,
+                line: line(1)
+            },
+            Anchor::Line {
+                side: Side::Left,
+                line: line(2)
+            },
+            Anchor::Line {
+                side: Side::Right,
+                line: line(2)
+            },
+            Anchor::Outdated,
+        ]
+    );
+    assert_eq!(
+        (
+            comments[0].author.as_str(),
+            comments[0].body.as_str(),
+            comments[0].path.as_str()
+        ),
+        ("carol", "Better.", "README.md")
+    );
+    assert_eq!(comments[0].review_id, Some(101));
+    assert_eq!(comments[1].path, "docs/guide.md");
+    assert_eq!(
+        (comments[3].in_reply_to, comments[0].in_reply_to),
+        (Some(301), None)
+    );
+    assert_eq!(comments[4].author, "erin");
+}
+
+#[tokio::test]
+async fn line_comments_of_a_missing_pull_are_not_found() {
+    let (_fake, client) = start(|_| {}).await;
+    assert_eq!(
+        client
+            .line_comments(&repo("alice/notes"), pr(99))
+            .await
+            .unwrap_err(),
+        Error::NotFound
     );
 }
 

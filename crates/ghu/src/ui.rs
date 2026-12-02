@@ -101,19 +101,14 @@ pub(crate) enum Outcome {
     /// `tokio::try_join!`: the first error wins (#6).
     /// Boxed: a `PrPage` is several times larger than the other variants (clippy `large_enum_variant`).
     PrPage(gh_client::Result<Box<pr_detail::PrPage>>),
-    /// [`gh_client::Client::pull_files`] (#7).
-    Files(gh_client::Result<Vec<gh_client::FileChange>>),
     /// [`gh_client::Client::post_comment`] (#8).
     CommentPosted(gh_client::Result<gh_client::Comment>),
     /// [`gh_client::Client::post_review`] (#10).
     ReviewPosted(gh_client::Result<gh_client::Review>),
-    /// The Diff's load (ADR 0004 § 6, #16): `pull`, `pull_files`, `pull` again ([`diff::DiffPage`]). Replaces
-    /// [`Outcome::Files`], removed by T2.
-    #[expect(dead_code, reason = "ADR 0004: first sent by T2 (#16)")]
+    /// The Diff's load (ADR 0004 § 6): `pull`, `pull_files`, `pull` again ([`diff::DiffPage`]).
     DiffPage(gh_client::Result<diff::DiffPage>),
-    /// [`gh_client::Client::line_comments`], for the Diff (ADR 0004 § 6, #16): its own request, so that a
-    /// failure leaves the patch readable.
-    #[expect(dead_code, reason = "ADR 0004: first sent by T2 (#16)")]
+    /// [`gh_client::Client::line_comments`], for the Diff (ADR 0004 § 6): its own request, so that a failure
+    /// leaves the patch readable.
     LineComments(gh_client::Result<Vec<gh_client::LineComment>>),
     /// The task panicked or was cancelled; show [`TASK_FAILED`].
     TaskFailed,

@@ -1,6 +1,6 @@
 # Point de reprise (versionné)
 
-Mis à jour le 2026-12-01 18:40.
+Mis à jour le 2026-12-02 16:14.
 
 ## État
 
@@ -19,6 +19,18 @@ Mis à jour le 2026-12-01 18:40.
   c Comment, confirmation, publication sur le faux).
 
 ## Prochaine action
+
+**2026-12-02 16:14 : #16 (T2) FERMÉ, fusionné dans `main`.** Lancé par l'utilisateur (`/mattpocock-skills:implement #16`) ;
+trois `dev` en parallèle, `qa` OK, relectures Standards OK et Spec À CORRIGER (message d'erreur coupé) → corrigé
+(rangées d'erreur et d'information à la ligne, choix réversible tranché par la session principale), relecture courte
+OK. **Prochaine action (par l'utilisateur)** : `/mattpocock-skills:implement #17` (T3, curseur de ligne) ou #23 (T9),
+#23 fusionné avant #18. Mineurs notés pour plus tard : fixture `review_comments.json` écrite de mémoire, à recopier
+de l'exemple OpenAPI (« List review comments », `in_reply_to_id` attendu) ; tests de bout en bout dans
+`tests/diff.rs` au lieu de `tests/line_comments_read.rs` (écart à l'ADR 0004, sans conséquence) ; test de
+robustesse de `patch.rs` sur un patch écrit à la main au lieu de celui de la démo ; tests `http` et
+`fake_roundtrip` du client sans rouge vu ; pas de test de redimensionnement du Diff ni de test unitaire de
+`wrap_cols` (mot plus large que la ligne, grappe double). `anchor`, `DiffPage::head` / `pull` : `expect(dead_code)`
+jusqu'à T4. Branche `wip-16` fusionnée, à supprimer avec le prochain ménage.
 
 **2026-12-01 : 0.2 (Line comments) en flux mattpocock.** Grill fini (2 tours, défauts acceptés). Spec #14 ;
 tickets #15 à #24 (sous-issues, blocages natifs). **#15 fermé** : ADR 0004 acceptée (2 relectures opus ; décisions

@@ -3,8 +3,8 @@
 use std::time::{Duration, Instant};
 
 use gh_fake::{
-    Access, DEFAULT_TOKEN, Failure, FailureResponse, FakeGitHub, Method, Pull, PullState, Repo,
-    State, User,
+    Access, DEFAULT_TOKEN, Failure, FailureResponse, FakeGitHub, Method, Pull, PullReviewComment,
+    PullState, Repo, Side, State, SubjectType, User,
 };
 use reqwest::{Client, Response, StatusCode};
 use serde_json::Value;
@@ -1834,4 +1834,185 @@ async fn demo_state_has_the_pr_detail_data() {
             .any(|p| p.mergeable == Some(false) && p.state == PullState::Open)
     });
     assert!(conflicts);
+}
+
+fn line_comment(id: u64, review_id: Option<u64>, line: Option<u32>) -> PullReviewComment {
+    PullReviewComment {
+        id,
+        review_id,
+        in_reply_to_id: None,
+        author: Some("carol".into()),
+        body: format!("body {id}"),
+        path: "src/a.rs".into(),
+        subject_type: SubjectType::Line,
+        side: Side::Right,
+        line,
+        original_line: Some(3),
+        commit_id: SHA_OK.into(),
+        original_commit_id: SHA_OK.into(),
+        created_at: "2026-04-01T08:00:00Z".into(),
+    }
+}
+
+#[tokio::test]
+async fn line_comments_are_served_sorted_without_pending_reviews() {
+    let fake = adr_fake().await;
+    fake.with_state(|s| {
+        let pull = s.pull_mut("alice", "notes", 1).unwrap();
+        let mut reply = line_comment(32, Some(10), Some(3));
+        reply.in_reply_to_id = Some(31);
+        reply.side = Side::Left;
+        let mut anonymous = line_comment(30, None, None);
+        anonymous.author = None;
+        anonymous.subject_type = SubjectType::File;
+        pull.line_comments = vec![
+            reply,
+            line_comment(31, Some(10), Some(3)),
+            line_comment(33, Some(12), Some(3)),
+            anonymous,
+        ];
+    });
+    let resp = authed(&fake, "/repos/alice/notes/pulls/1/comments").await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let json: Value = resp.json().await.unwrap();
+    let list = json.as_array().unwrap();
+    let ids: Vec<_> = list.iter().map(|c| c["id"].as_u64().unwrap()).collect();
+    assert_eq!(
+        ids,
+        [30, 31, 32],
+        "sorted by id, Pending review's comment (33) not served"
+    );
+    assert!(list[0]["user"].is_null());
+    assert!(list[0]["pull_request_review_id"].is_null());
+    assert!(list[0]["line"].is_null());
+    assert_eq!(list[0]["original_line"], 3);
+    assert_eq!(list[0]["subject_type"], "file");
+    assert!(list[0].get("in_reply_to_id").is_none());
+    assert_eq!(list[1]["pull_request_review_id"], 10);
+    assert_eq!(list[1]["user"]["login"], "carol");
+    assert_eq!(list[1]["path"], "src/a.rs");
+    assert_eq!(list[1]["side"], "RIGHT");
+    assert_eq!(list[1]["line"], 3);
+    assert_eq!(list[1]["subject_type"], "line");
+    assert_eq!(list[1]["body"], "body 31");
+    assert_eq!(list[1]["commit_id"], SHA_OK);
+    assert_eq!(list[1]["original_commit_id"], SHA_OK);
+    assert_eq!(list[1]["created_at"], "2026-04-01T08:00:00Z");
+    assert_eq!(list[1]["updated_at"], "2026-04-01T08:00:00Z");
+    assert_eq!(list[1]["diff_hunk"], "");
+    assert!(list[1]["position"].is_null());
+    assert!(list[1]["start_side"].is_null());
+    assert_eq!(list[2]["in_reply_to_id"], 31);
+    assert_eq!(list[2]["side"], "LEFT");
+}
+
+#[tokio::test]
+async fn line_comments_route_is_404_for_a_missing_pull_and_empty_by_default() {
+    let fake = adr_fake().await;
+    let missing = authed(&fake, "/repos/alice/notes/pulls/99/comments").await;
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+    let empty: Value = authed(&fake, "/repos/alice/notes/pulls/1/comments")
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(empty, serde_json::json!([]));
+}
+
+#[tokio::test]
+async fn line_comments_are_paginated_with_link_headers() {
+    let fake = adr_fake().await;
+    fake.with_state(|s| {
+        s.pull_mut("alice", "notes", 1).unwrap().line_comments = (1..=5)
+            .rev()
+            .map(|i| line_comment(i, Some(10), Some(1)))
+            .collect();
+    });
+    let resp = authed(
+        &fake,
+        "/repos/alice/notes/pulls/1/comments?per_page=2&page=2",
+    )
+    .await;
+    assert!(header(&resp, "link").contains("rel=\"next\""));
+    let json: Value = resp.json().await.unwrap();
+    let ids: Vec<_> = json
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["id"].as_u64().unwrap())
+        .collect();
+    assert_eq!(ids, [3, 4]);
+}
+
+#[tokio::test]
+async fn demo_state_has_published_line_comments() {
+    let fake = FakeGitHub::start(State::demo()).await.unwrap();
+    let json: Value = authed(&fake, "/repos/alice/notes/pulls/1/comments")
+        .await
+        .json()
+        .await
+        .unwrap();
+    let list = json.as_array().unwrap();
+    let key = |c: &Value| {
+        (
+            c["id"].as_u64().unwrap(),
+            c["user"]["login"].as_str().unwrap().to_owned(),
+            c["path"].as_str().unwrap().to_owned(),
+            c["side"].as_str().unwrap().to_owned(),
+            c["line"].as_u64(),
+            c["body"].as_str().unwrap().to_owned(),
+        )
+    };
+    let got: Vec<_> = list.iter().map(key).collect();
+    let want = [
+        (301, "carol", "README.md", "RIGHT", Some(2), "Better."),
+        (
+            302,
+            "carol",
+            "docs/guide.md",
+            "RIGHT",
+            Some(1),
+            "Maybe a shorter title?",
+        ),
+        (
+            303,
+            "dave",
+            "README.md",
+            "LEFT",
+            Some(2),
+            "The typo was here.",
+        ),
+        (304, "dave", "README.md", "RIGHT", Some(2), "Agreed."),
+        (
+            305,
+            "erin",
+            "docs/guide.md",
+            "RIGHT",
+            None,
+            "Is this still needed?",
+        ),
+    ];
+    let want: Vec<_> = want
+        .iter()
+        .map(|(i, u, p, s, l, b)| {
+            (
+                *i,
+                u.to_string(),
+                p.to_string(),
+                s.to_string(),
+                *l,
+                b.to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(got, want);
+    assert_eq!(list[3]["in_reply_to_id"], 301);
+    assert_eq!(list[4]["original_line"], 2);
+    assert_eq!(list[0]["pull_request_review_id"], 101);
+    assert_eq!(list[2]["pull_request_review_id"], 102);
+    assert_eq!(list[4]["pull_request_review_id"], 103);
+    assert_eq!(list[0]["created_at"], "2026-03-01T10:00:00Z");
+    let head = list[0]["commit_id"].as_str().unwrap();
+    assert_eq!(head, format!("{:040x}", 1));
+    assert_eq!(list[4]["original_commit_id"], head);
 }

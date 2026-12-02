@@ -1,11 +1,14 @@
 //! Private JSON types of GitHub's answers, and their conversion to the public model.
 
+use std::num::NonZeroU32;
+
 use serde::Deserialize;
 
 use crate::status::truncate;
 use crate::{
-    Comment, CommitSha, Error, FileChange, FileStatus, Mergeable, PrNumber, PrState, PullDetail,
-    PullRequest, Repo, RepoName, Result, Review, ReviewState, Timestamp, User,
+    Anchor, Comment, CommitSha, Error, FileChange, FileStatus, LineComment, Mergeable, PrNumber,
+    PrState, PullDetail, PullRequest, Repo, RepoName, Result, Review, ReviewState, Side, Timestamp,
+    User,
 };
 
 /// Decodes the body of `GET /user/repos` (one page).
@@ -196,6 +199,74 @@ pub(crate) fn decode_comment(body: &[u8], secret: &str) -> Result<Comment> {
     comment_from_wire(wire, secret)
 }
 
+/// `GET .../pulls/{number}/comments` (one page): see [`crate::Client::line_comments`] for the lenient rules.
+///
+/// Errors: [`Error::UnexpectedResponse`] for invalid JSON, a missing `id` / `path`, a bad `created_at`, a
+/// `side` other than `LEFT` / `RIGHT`, or a `line` that is not an integer.
+pub(crate) fn decode_line_comments(body: &[u8], secret: &str) -> Result<Vec<LineComment>> {
+    let wire: Vec<WireLineComment> = parse(body, "the line comment list", secret)?;
+    wire.into_iter()
+        .map(|comment| line_comment_from_wire(comment, secret))
+        .collect()
+}
+
+#[derive(Deserialize)]
+struct WireLineComment {
+    id: u64,
+    path: String,
+    user: Option<WireUser>,
+    #[serde(default)]
+    body: Option<String>,
+    created_at: String,
+    #[serde(default)]
+    line: Option<serde_json::Number>,
+    #[serde(default)]
+    side: Option<String>,
+    #[serde(default)]
+    subject_type: Option<String>,
+    #[serde(default)]
+    pull_request_review_id: Option<u64>,
+    #[serde(default)]
+    in_reply_to_id: Option<u64>,
+}
+
+fn line_comment_from_wire(wire: WireLineComment, secret: &str) -> Result<LineComment> {
+    let unexpected = |message: String| Error::UnexpectedResponse {
+        message: truncate(&message, secret),
+    };
+    let side = match wire.side.as_deref() {
+        None | Some("RIGHT") => Side::Right,
+        Some("LEFT") => Side::Left,
+        Some(other) => return Err(unexpected(format!("unknown side `{other}`"))),
+    };
+    let anchor = if wire.subject_type.as_deref().is_some_and(|s| s != "line") {
+        Anchor::File
+    } else {
+        match wire.line {
+            None => Anchor::Outdated,
+            Some(n) if n.is_f64() => {
+                return Err(unexpected("a line number is not an integer".to_owned()));
+            }
+            // 0, negative or above u32::MAX: not a line of the current diff.
+            Some(n) => n
+                .as_u64()
+                .and_then(|n| u32::try_from(n).ok())
+                .and_then(NonZeroU32::new)
+                .map_or(Anchor::Outdated, |line| Anchor::Line { side, line }),
+        }
+    };
+    Ok(LineComment {
+        id: wire.id,
+        author: login_or_ghost(wire.user),
+        body: wire.body.unwrap_or_default(),
+        created_at: timestamp("created_at", &wire.created_at, secret)?,
+        path: wire.path,
+        anchor,
+        review_id: wire.pull_request_review_id,
+        in_reply_to: wire.in_reply_to_id,
+    })
+}
+
 /// `GET .../pulls/{number}/files` (one page).
 ///
 /// Errors: [`Error::UnexpectedResponse`] for invalid JSON, a missing field or an unknown `status`.
@@ -376,10 +447,10 @@ struct WireFile {
 #[cfg(test)]
 mod tests {
     use super::{
-        decode_comment, decode_comments, decode_files, decode_pull_detail, decode_pulls,
-        decode_repo, decode_repos, decode_review, decode_reviews, decode_user,
+        decode_comment, decode_comments, decode_files, decode_line_comments, decode_pull_detail,
+        decode_pulls, decode_repo, decode_repos, decode_review, decode_reviews, decode_user,
     };
-    use crate::{Error, FileStatus, Mergeable, PrState, ReviewState, Timestamp};
+    use crate::{Anchor, Error, FileStatus, Mergeable, PrState, ReviewState, Side, Timestamp};
 
     // Example responses taken from the GitHub OpenAPI description (rest-api-description): "Get a repository"
     // (repository, minimal) and "List pull requests" (pull-request-simple items).
@@ -1028,6 +1099,151 @@ mod tests {
         })));
         assert!(is_unexpected(&decode_comments(b"{}", "")));
         assert!(decode_comments(b"[]", "").unwrap().is_empty());
+    }
+
+    const LINE_COMMENTS_EXAMPLE: &str = include_str!("../tests/fixtures/review_comments.json");
+
+    fn line_comment_json(extra: &str) -> Vec<u8> {
+        format!(r#"[{{"id":5,"path":"a.rs","created_at":"2026-03-04T05:06:07Z"{extra}}}]"#)
+            .into_bytes()
+    }
+
+    fn anchor_of(extra: &str) -> Anchor {
+        decode_line_comments(&line_comment_json(extra), "").unwrap()[0].anchor
+    }
+
+    #[test]
+    fn decodes_the_documented_line_comment_example() {
+        let comments = decode_line_comments(LINE_COMMENTS_EXAMPLE.as_bytes(), "").unwrap();
+        assert_eq!(comments.len(), 1);
+        let c = &comments[0];
+        assert_eq!(
+            (c.id, c.author.as_str(), c.body.as_str()),
+            (10, "octocat", "Great stuff!")
+        );
+        assert_eq!(c.path, "file1.txt");
+        assert_eq!(
+            c.anchor,
+            Anchor::Line {
+                side: Side::Right,
+                line: std::num::NonZeroU32::new(2).unwrap()
+            }
+        );
+        assert_eq!(c.created_at.as_str(), "2011-04-14T16:00:49Z");
+        assert_eq!((c.review_id, c.in_reply_to), (Some(42), None));
+    }
+
+    #[test]
+    fn line_comment_anchor_is_read_leniently() {
+        let two = std::num::NonZeroU32::new(2).unwrap();
+        // side absent or null: Right; LEFT / RIGHT read.
+        assert_eq!(
+            anchor_of(r#","line":2"#),
+            Anchor::Line {
+                side: Side::Right,
+                line: two
+            }
+        );
+        assert_eq!(
+            anchor_of(r#","line":2,"side":null"#),
+            Anchor::Line {
+                side: Side::Right,
+                line: two
+            }
+        );
+        assert_eq!(
+            anchor_of(r#","line":2,"side":"LEFT""#),
+            Anchor::Line {
+                side: Side::Left,
+                line: two
+            }
+        );
+        // line absent, null, 0, above u32: Outdated.
+        for extra in [
+            "",
+            r#","line":null"#,
+            r#","line":0"#,
+            r#","line":4294967296"#,
+            r#","line":-3"#,
+        ] {
+            assert_eq!(anchor_of(extra), Anchor::Outdated, "{extra}");
+        }
+        assert_eq!(
+            anchor_of(r#","line":4294967295"#),
+            Anchor::Line {
+                side: Side::Right,
+                line: std::num::NonZeroU32::new(u32::MAX).unwrap()
+            }
+        );
+        // subject_type: absent, null, "line" → line; anything else → File.
+        assert_eq!(
+            anchor_of(r#","line":2,"subject_type":"line""#),
+            Anchor::Line {
+                side: Side::Right,
+                line: two
+            }
+        );
+        assert_eq!(
+            anchor_of(r#","line":2,"subject_type":null"#),
+            Anchor::Line {
+                side: Side::Right,
+                line: two
+            }
+        );
+        assert_eq!(
+            anchor_of(r#","line":null,"subject_type":"file""#),
+            Anchor::File
+        );
+        assert_eq!(
+            anchor_of(r#","line":2,"subject_type":"banana""#),
+            Anchor::File
+        );
+    }
+
+    #[test]
+    fn line_comment_optional_fields_and_errors() {
+        let c = &decode_line_comments(
+            &line_comment_json(
+                r#","user":null,"body":null,"pull_request_review_id":null,"in_reply_to_id":7"#,
+            ),
+            "",
+        )
+        .unwrap()[0];
+        assert_eq!(
+            (
+                c.author.as_str(),
+                c.body.as_str(),
+                c.review_id,
+                c.in_reply_to
+            ),
+            ("ghost", "", None, Some(7))
+        );
+        assert!(is_unexpected(&decode_line_comments(
+            &line_comment_json(r#","line":2.5"#),
+            ""
+        )));
+        assert!(is_unexpected(&decode_line_comments(
+            &line_comment_json(r#","line":"2""#),
+            ""
+        )));
+        assert!(is_unexpected(&decode_line_comments(
+            &line_comment_json(r#","line":2,"side":"MIDDLE""#),
+            ""
+        )));
+        assert!(is_unexpected(&decode_line_comments(
+            br#"[{"id":5,"path":"a","created_at":"x"}]"#,
+            ""
+        )));
+        assert!(is_unexpected(&decode_line_comments(
+            br#"[{"path":"a","created_at":"2026-03-04T05:06:07Z"}]"#,
+            ""
+        )));
+        assert!(is_unexpected(&decode_line_comments(
+            br#"[{"id":5,"created_at":"2026-03-04T05:06:07Z"}]"#,
+            ""
+        )));
+        assert!(is_unexpected(&decode_line_comments(b"{}", "")));
+        assert!(decode_line_comments(b"[]", "").unwrap().is_empty());
     }
 
     #[test]

@@ -157,6 +157,18 @@ enum Comments {
     Failed(String),
 }
 
+impl Comments {
+    /// The Line comments of the file at `path` (in the order of the client, which is GitHub's, ADR 0004 § 1) and
+    /// the message of a failed load, if any.
+    fn of_file(&self, path: &str) -> (Vec<&LineComment>, Option<&str>) {
+        match self {
+            Self::Loaded(all) => (all.iter().filter(|c| c.path == path).collect(), None),
+            Self::Failed(message) => (Vec::new(), Some(message)),
+            Self::Loading => (Vec::new(), None),
+        }
+    }
+}
+
 /// The Diff screen.
 pub(crate) struct DiffScreen {
     repo: RepoName,
@@ -200,6 +212,8 @@ struct FileRows {
     rows: Vec<Row>,
     /// Columns of the longest patch line (once cleaned).
     longest: usize,
+    /// The width the notices were wrapped to.
+    width: usize,
 }
 
 impl DiffScreen {
@@ -461,25 +475,13 @@ impl DiffScreen {
     }
 
     /// The rows of file `index`: built by the first frame that draws it, then kept.
-    fn layout_of(&self, file: &FileChange) -> FileRows {
-        let comments: Vec<&LineComment> = match &self.comments {
-            Comments::Loaded(all) => {
-                let mut of_file: Vec<&LineComment> = all
-                    .iter()
-                    .filter(|comment| comment.path == file.path)
-                    .collect();
-                of_file.sort_by_key(|comment| comment.id);
-                of_file
-            }
-            Comments::Loading | Comments::Failed(_) => Vec::new(),
-        };
+    fn layout_of(&self, file: &FileChange, width: usize) -> FileRows {
+        let (comments, load_error) = self.comments.of_file(&file.path);
         build_layout(
             file.patch.as_deref().unwrap_or(""),
             &comments,
-            match &self.comments {
-                Comments::Failed(message) => Some(message),
-                Comments::Loading | Comments::Loaded(_) => None,
-            },
+            load_error,
+            width,
         )
     }
 
@@ -497,12 +499,11 @@ impl DiffScreen {
         let rows = usize::from(body.height);
         self.page.set(rows);
         let mut cache = self.layout.borrow_mut();
-        if !matches!(&*cache, Some((kept, _)) if *kept == index) {
-            *cache = Some((index, self.layout_of(file)));
+        // The notices wrap to the width: the rows are built again when the width changes.
+        if !matches!(&*cache, Some((kept, rows)) if *kept == index && rows.width == width) {
+            *cache = None;
         }
-        let Some((_, layout)) = cache.as_ref() else {
-            return;
-        };
+        let (_, layout) = cache.get_or_insert_with(|| (index, self.layout_of(file, width)));
         let Some(patch) = file.patch.as_deref() else {
             self.max_scroll.set(0);
             self.max_hscroll.set(0);
@@ -544,8 +545,14 @@ impl DiffScreen {
 }
 
 /// The rows of a file: its notices, then each line of `patch` followed by the published Line comments under it
-/// (`comments` are those of the file, in id order). `load_error` is the message of a failed Line comments load.
-fn build_layout(patch: &str, comments: &[&LineComment], load_error: Option<&String>) -> FileRows {
+/// (`comments` are those of the file, in the order of the client). `load_error` is the message of a failed Line
+/// comments load. The notices are wrapped to `width` columns: one logical row, several rows on screen.
+fn build_layout(
+    patch: &str,
+    comments: &[&LineComment],
+    load_error: Option<&str>,
+    width: usize,
+) -> FileRows {
     let numbered = number_lines(patch);
     let mut under: HashMap<usize, Vec<&LineComment>> = HashMap::new();
     let (mut outdated, mut whole_file) = (0_usize, 0_usize);
@@ -563,13 +570,10 @@ fn build_layout(patch: &str, comments: &[&LineComment], load_error: Option<&Stri
     }
     let mut rows = Vec::new();
     if let Some(message) = load_error {
-        rows.push(Row::Notice {
-            text: message.clone(),
-            error: true,
-        });
+        push_notice(&mut rows, message, true, width);
     }
     if let Some(text) = hidden_notice(outdated, whole_file) {
-        rows.push(Row::Notice { text, error: false });
+        push_notice(&mut rows, &text, false, width);
     }
     let mut longest = 0;
     for (index, raw) in patch.lines().enumerate() {
@@ -593,7 +597,52 @@ fn build_layout(patch: &str, comments: &[&LineComment], load_error: Option<&Stri
             );
         }
     }
-    FileRows { rows, longest }
+    FileRows {
+        rows,
+        longest,
+        width,
+    }
+}
+
+/// The rows of a notice: `text` cleaned and wrapped to `width` columns, one row per line.
+fn push_notice(rows: &mut Vec<Row>, text: &str, error: bool, width: usize) {
+    rows.extend(
+        wrap_cols(&clean(text), width)
+            .into_iter()
+            .map(|text| Row::Notice { text, error }),
+    );
+}
+
+/// `text` cut into lines of at most `width` columns (at least 1), at spaces when it can; a word wider than a
+/// line is cut at the width.
+fn wrap_cols(text: &str, width: usize) -> Vec<String> {
+    let width = width.max(1);
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    let mut used = 0;
+    for word in text.split(' ') {
+        let word_cols = cols_of(word);
+        if used > 0 && used + 1 + word_cols <= width {
+            line.push(' ');
+            line.push_str(word);
+            used += 1 + word_cols;
+            continue;
+        }
+        if used > 0 {
+            lines.push(std::mem::take(&mut line));
+            used = 0;
+        }
+        for (cluster, cols) in clusters(word) {
+            if used + cols > width && used > 0 {
+                lines.push(std::mem::take(&mut line));
+                used = 0;
+            }
+            line.push_str(cluster);
+            used += cols;
+        }
+    }
+    lines.push(line);
+    lines
 }
 
 /// `<k> outdated line comments not shown.` and `<f> comments on the whole file not shown.` (singular for 1),

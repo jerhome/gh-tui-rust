@@ -797,7 +797,9 @@ async fn outdated_and_unplaced_comments_are_hidden_and_counted_per_file() {
         rows[1].contains("2 outdated line comments not shown."),
         "{screen}"
     );
-    assert!(rows[2].contains("@@ -1,3 +1,3 @@"), "{screen}");
+    // The notice wraps (65 columns): its end is on the next row, then the patch.
+    assert!(rows[2].contains("not shown."), "{screen}");
+    assert!(rows[3].contains("@@ -1,3 +1,3 @@"), "{screen}");
     // The other file has its own count, singular, and no whole-file part.
     app.press(KeyCode::Char('n'));
     let screen = app.screen();
@@ -1094,4 +1096,57 @@ async fn comment_rows_take_part_in_the_vertical_scroll() {
     assert!(!end.contains("remark 01"), "{end}");
     app.press(KeyCode::Char('j'));
     assert_eq!(app.screen(), end, "j at the end");
+}
+
+#[tokio::test]
+async fn a_long_line_comments_error_wraps_and_its_end_is_readable_on_a_narrow_pane() {
+    for (response, first, end) in [
+        (
+            FailureResponse::Unauthorized,
+            "GitHub rejected",
+            "gh auth login",
+        ),
+        (
+            FailureResponse::NotFound,
+            "Cannot load the line comments",
+            "not found on GitHub (404)",
+        ),
+    ] {
+        let mut state = state_with_comments(vec![PullFile::modified("a.rs", CHANGES)], Vec::new());
+        state.failures.push(failing(
+            "/repos/alice/notes/pulls/1/comments",
+            response,
+            None,
+        ));
+        let mut app = open_diff(state).await;
+        app.wait_for(first).await;
+        app.settle().await;
+        let screen = app.screen();
+        let rows = rows_from(&screen, "a.rs");
+        let notice = rows[1..5].join(" ");
+        assert!(compact(&notice).contains(&compact(end)), "{end}: {screen}");
+        assert!(!screen.contains('…'), "{screen}");
+        assert!(screen.contains("+added"), "{screen}");
+    }
+}
+
+#[tokio::test]
+async fn the_hidden_comments_notice_wraps_instead_of_being_cut() {
+    let mut whole_file = line_comment(3, "frank", "a.rs", Side::Right, None, "whole-file remark");
+    whole_file.subject_type = SubjectType::File;
+    let state = state_with_comments(
+        vec![PullFile::modified("a.rs", CHANGES)],
+        vec![
+            line_comment(1, "carol", "a.rs", Side::Right, None, "outdated text"),
+            line_comment(2, "dave", "a.rs", Side::Right, Some(99), "not in the patch"),
+            whole_file,
+        ],
+    );
+    let mut app = open_diff(state).await;
+    app.wait_for("2 outdated line comments").await;
+    app.settle().await;
+    let screen = app.screen();
+    assert_eq!(screen.matches("not shown.").count(), 2, "{screen}");
+    assert!(!screen.contains('…'), "{screen}");
+    assert!(screen.contains("+added"), "{screen}");
 }

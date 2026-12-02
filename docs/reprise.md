@@ -1,6 +1,6 @@
 # Point de reprise (versionné)
 
-Mis à jour le 2026-12-01 18:40.
+Mis à jour le 2026-12-02 16:06.
 
 ## État
 
@@ -19,6 +19,17 @@ Mis à jour le 2026-12-01 18:40.
   c Comment, confirmation, publication sur le faux).
 
 ## Prochaine action
+
+**2026-12-02 16:06 : #16 (T2) codé et vérifié par `qa`, sur la branche `wip-16` (poussée, pas encore fusionnée).** Lancé
+par l'utilisateur (`/mattpocock-skills:implement #16`) ; trois `dev` en parallèle (fake, client, tui), puis `qa` OK
+(fmt, clippy, environ 1 000 tests, 2 passages identiques, chaque critère de #16 couvert). **Reste pour fermer #16** :
+skill `code-review` (relectures Standards et Spec par `relecteur`), corrections, fusion dans `main`, `Closes #16`.
+Points à donner aux relectures : (a) la rangée « … outdated … / … whole file … » est coupée sous ~80 colonnes (texte
+fixé par l'ADR 0004 § 6, à trancher par l'architecte, puis test à 65 colonnes) ; (b) tests `http` et
+`fake_roundtrip` du client sans rouge vu (contre-épreuve à faire dans un worktree) ; (c) fixture
+`review_comments.json` écrite de mémoire, à comparer à l'exemple « List review comments » de la doc REST ;
+(d) tests de bout en bout dans `tests/diff.rs` et non dans `tests/line_comments_read.rs` (ADR, sans conséquence) ;
+`anchor` et `DiffPage::head` / `pull` gardent un `expect(dead_code)` jusqu'à T4.
 
 **2026-12-01 : 0.2 (Line comments) en flux mattpocock.** Grill fini (2 tours, défauts acceptés). Spec #14 ;
 tickets #15 à #24 (sous-issues, blocages natifs). **#15 fermé** : ADR 0004 acceptée (2 relectures opus ; décisions

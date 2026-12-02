@@ -1227,6 +1227,78 @@ async fn pull_files_decode_the_example_and_an_unknown_status_is_unexpected() {
     );
 }
 
+const LINE_COMMENTS_EXAMPLE: &str = include_str!("fixtures/review_comments.json");
+
+fn line_comment_json(id: u64) -> String {
+    format!(
+        r#"{{"id":{id},"path":"a.rs","line":3,"side":"RIGHT","body":"c{id}","created_at":"2026-03-04T05:06:07Z","user":{{"login":"bob"}}}}"#
+    )
+}
+
+#[tokio::test]
+async fn line_comments_follow_pages_and_keep_the_first_of_a_repeated_id() {
+    let (url, heads) = scripted_server(2, |index, _, _| match index {
+        0 => http_answer(
+            "200 OK",
+            &next_page("/repos/alice/notes/pulls/7/comments"),
+            &format!("[{},{}]", line_comment_json(1), line_comment_json(2)),
+        ),
+        _ => http_answer(
+            "200 OK",
+            "",
+            &format!("[{},{}]", line_comment_json(2), line_comment_json(3)),
+        ),
+    });
+    let comments = client_at(&url)
+        .line_comments(&name("alice/notes"), pr(7))
+        .await
+        .expect("line comments");
+    let ids: Vec<u64> = comments.iter().map(|c| c.id).collect();
+    assert_eq!(ids, [1, 2, 3]);
+    let head = heads.recv_timeout(Duration::from_secs(5)).expect("head");
+    assert!(
+        request_line(&head).starts_with("GET /repos/alice/notes/pulls/7/comments?per_page=100 "),
+        "{head}"
+    );
+}
+
+#[tokio::test]
+async fn line_comments_decode_the_example_and_a_bad_side_is_unexpected() {
+    let (url, _heads) = scripted_server(1, |_, _, _| {
+        http_answer("200 OK", "", LINE_COMMENTS_EXAMPLE)
+    });
+    let comments = client_at(&url)
+        .line_comments(&name("a/b"), pr(1))
+        .await
+        .expect("line comments");
+    assert_eq!(comments.len(), 1);
+    assert_eq!(
+        (comments[0].author.as_str(), comments[0].path.as_str()),
+        ("octocat", "file1.txt")
+    );
+
+    let weird = LINE_COMMENTS_EXAMPLE.replace(r#""side": "RIGHT""#, r#""side": "MIDDLE""#);
+    let (url, _heads) = scripted_server(1, move |_, _, _| http_answer("200 OK", "", &weird));
+    let error = client_at(&url)
+        .line_comments(&name("a/b"), pr(1))
+        .await
+        .expect_err("bad side");
+    assert!(
+        matches!(error, Error::UnexpectedResponse { .. }),
+        "{error:?}"
+    );
+}
+
+#[tokio::test]
+async fn line_comments_errors_are_classified_without_the_token() {
+    let (url, _heads) = scripted_server(1, |_, _, _| http_answer("404 Not Found", "", "{}"));
+    let error = client_at(&url)
+        .line_comments(&name("a/b"), pr(1))
+        .await
+        .expect_err("404");
+    assert!(matches!(error, Error::NotFound), "{error:?}");
+}
+
 #[tokio::test]
 async fn files_with_an_empty_patch_or_none_have_no_patch() {
     let body = r#"[{"filename":"bin.png","status":"added","additions":0,"deletions":0},

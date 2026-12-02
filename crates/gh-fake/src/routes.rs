@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use crate::state::{
     Access, Failure, FailureResponse, FileStatus, IssueComment, Method, Pull, PullFile, PullReview,
-    PullState, RecordedRequest, Repo, ReviewState, State,
+    PullReviewComment, PullState, RecordedRequest, Repo, ReviewState, Side, State, SubjectType,
 };
 
 const DOC_URL: &str = "https://docs.github.com/rest";
@@ -51,6 +51,10 @@ pub(crate) fn router(state: Arc<Mutex<State>>, addr: SocketAddr) -> Router {
         .route(
             "/repos/{owner}/{repo}/pulls/{number}/reviews",
             get(pull_reviews).post(create_review),
+        )
+        .route(
+            "/repos/{owner}/{repo}/pulls/{number}/comments",
+            get(pull_line_comments),
         )
         .route(
             "/repos/{owner}/{repo}/issues/{number}/comments",
@@ -620,6 +624,88 @@ async fn pull_reviews(
         }
     };
     let path = format!("/repos/{owner}/{name}/pulls/{number}/reviews");
+    paginated(&app, &path, &query, &items, max)
+}
+
+fn line_comment_json(comment: &PullReviewComment, pull: &Pull, state: &State) -> Value {
+    let (side, subject_type) = (
+        match comment.side {
+            Side::Left => "LEFT",
+            Side::Right => "RIGHT",
+        },
+        match comment.subject_type {
+            SubjectType::Line => "line",
+            SubjectType::File => "file",
+        },
+    );
+    let mut json = json!({
+        "id": comment.id,
+        "node_id": format!("PRRC_{}", comment.id),
+        "pull_request_review_id": comment.review_id,
+        "diff_hunk": "",
+        "path": comment.path,
+        "position": null,
+        "original_position": null,
+        "commit_id": comment.commit_id,
+        "original_commit_id": comment.original_commit_id,
+        "user": comment.author.as_deref().map_or(Value::Null, |a| user_json(a, state)),
+        "body": comment.body,
+        "created_at": comment.created_at,
+        "updated_at": comment.created_at,
+        "html_url": format!("https://github.com/review-comment/{}", comment.id),
+        "pull_request_url": format!(
+            "https://api.github.com/repos/{}/{}/pulls/{}",
+            pull.owner, pull.repo, pull.number
+        ),
+        "author_association": "NONE",
+        "start_line": null,
+        "original_start_line": null,
+        "start_side": null,
+        "line": comment.line,
+        "original_line": comment.original_line,
+        "side": side,
+        "subject_type": subject_type,
+    });
+    if let Some(parent) = comment.in_reply_to_id {
+        json["in_reply_to_id"] = json!(parent);
+    }
+    json
+}
+
+async fn pull_line_comments(
+    AxState(app): AxState<App>,
+    Path((owner, name, number)): Path<(String, String, String)>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    let (items, max) = {
+        let state = app.lock();
+        match find_pull(&state, &owner, &name, &number) {
+            Some((_, pull)) => {
+                let is_pending = |id: Option<u64>| {
+                    id.is_some_and(|id| {
+                        pull.reviews
+                            .iter()
+                            .any(|r| r.id == id && r.state == ReviewState::Pending)
+                    })
+                };
+                let mut comments: Vec<&PullReviewComment> = pull
+                    .line_comments
+                    .iter()
+                    .filter(|c| !is_pending(c.review_id))
+                    .collect();
+                comments.sort_by_key(|c| c.id);
+                (
+                    comments
+                        .iter()
+                        .map(|c| line_comment_json(c, pull, &state))
+                        .collect::<Vec<_>>(),
+                    state.max_per_page,
+                )
+            }
+            None => return not_found_with(RATE_LIMIT - 1),
+        }
+    };
+    let path = format!("/repos/{owner}/{name}/pulls/{number}/comments");
     paginated(&app, &path, &query, &items, max)
 }
 

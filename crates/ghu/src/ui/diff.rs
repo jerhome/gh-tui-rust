@@ -1,12 +1,15 @@
-//! The Diff of one PR (#7): its changed files on the left, the patch of the selected one on the right.
-//! Contract: ADR 0003 § 4 « Diff (#7) ». Loads with [`Client::pull_files`](gh_client::Client::pull_files)
-//! ([`Outcome::Files`]). Every text from the network goes through [`text::clean`]; the patch is split with
-//! `str::lines()` (so `\n` and `\r\n` end a line) and drawn without wrapping, windowed by screen columns (a CJK
-//! character or an emoji takes two).
+//! The Diff of one PR: its changed files on the left, the patch of the selected one on the right, and under
+//! each line the Line comments already published on it.
+//! Contract: ADR 0003 § 4 « Diff » and ADR 0004 § 6 « Diff ». Two requests, each with its own [`RequestId`]:
+//! the files ([`Outcome::DiffPage`]) and the Line comments ([`Outcome::LineComments`]), so that a failure of
+//! the second leaves the patch readable. Every text from the network goes through [`text::clean`]; the patch is
+//! split with `str::lines()` (so `\n` and `\r\n` end a line) and drawn without wrapping, windowed by screen
+//! columns (a CJK character or an emoji takes two).
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 
-use gh_client::{FileChange, FileStatus, PrNumber, RepoName};
+use gh_client::{Anchor, FileChange, FileStatus, LineComment, PrNumber, RepoName};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style, Stylize};
@@ -14,22 +17,30 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph, Wrap};
 
 use super::keys::{self, Binding};
+use super::patch::number_lines;
 use super::text::{clean, clusters};
 use super::{Flow, HelpRow, Outcome, RequestId, Shared, View, error_message};
 use crate::{KeyCode, KeyEvent, KeyModifiers};
 
-/// The Diff's load (ADR 0004 § 6, T2): `Client::pull`, then `pull_files`, then `pull` again, in one task
+/// The Diff's load (ADR 0004 § 6): `Client::pull`, then `pull_files`, then `pull` again, in one task
 /// ([`Outcome::DiffPage`]).
 ///
 /// `head` is the common `head.sha` of both pulls, or `None` when it moved during the load (then `c` is refused:
 /// `The PR changed while loading: press r.`). `pull` is the second answer: the Diff computes its actions from
 /// it (state, archived) at each load. Owned by the Diff once received.
 #[derive(Debug)]
-#[expect(dead_code, reason = "ADR 0004: first built and read by T2 (#16)")]
 pub(crate) struct DiffPage {
     /// The head both pulls agree on; `None` when it moved during the load.
+    #[expect(
+        dead_code,
+        reason = "read by the actions on a line, which the Diff does not have yet"
+    )]
     pub(crate) head: Option<gh_client::CommitSha>,
     /// The second `pull` answer.
+    #[expect(
+        dead_code,
+        reason = "read by the actions on a line, which the Diff does not have yet"
+    )]
     pub(crate) pull: gh_client::PullDetail,
     /// The changed files (`pull_files`), GitHub's order.
     pub(crate) files: Vec<gh_client::FileChange>,
@@ -37,6 +48,8 @@ pub(crate) struct DiffPage {
 
 /// Columns of one `Left` / `Right` step.
 const HSTEP: usize = 8;
+/// Columns of the margin of a patch row: the mark of a published Line comment, then a spare column.
+const MARGIN: usize = 2;
 /// Narrowest file list, in columns (borders included).
 const MIN_LIST: u16 = 24;
 
@@ -134,13 +147,25 @@ enum Load {
     Failed(String),
 }
 
+/// The published Line comments of the PR.
+enum Comments {
+    /// The first answer has not come yet.
+    Loading,
+    /// Every Line comment of the PR, GitHub's order; kept while a reload is in flight.
+    Loaded(Vec<LineComment>),
+    /// The request failed: a message for the user, shown under the file header.
+    Failed(String),
+}
+
 /// The Diff screen.
 pub(crate) struct DiffScreen {
     repo: RepoName,
     number: PrNumber,
     load: Load,
-    /// The latest request; only its answer is applied.
-    pending: Option<RequestId>,
+    comments: Comments,
+    /// The latest request of each kind; only its answer is applied.
+    pending_page: Option<RequestId>,
+    pending_comments: Option<RequestId>,
     /// Index of the selected file (always valid for a loaded list, brought back within by every use).
     selected: usize,
     /// First patch row shown, and first column shown. May exceed the bounds measured by the last render: every
@@ -153,22 +178,32 @@ pub(crate) struct DiffScreen {
     max_hscroll: Cell<usize>,
     page: Cell<usize>,
     list_offset: Cell<usize>,
-    /// The size of the patch of one file (the index of the file, then its measure): measured once, not at every
-    /// frame. Emptied by every change of file or of data ([`Self::select`], [`Self::set_files`]).
-    measure: RefCell<Option<(usize, Measure)>>,
+    /// The rows of one file (the index of the file, then its layout): built once, not at every frame. Emptied by
+    /// every change of file or of data ([`Self::select`], [`Self::set_files`], [`Self::set_comments`]).
+    layout: RefCell<Option<(usize, FileRows)>>,
 }
 
-/// What a frame needs to know of a whole patch.
-#[derive(Clone, Copy)]
-struct Measure {
-    /// Number of lines.
-    lines: usize,
-    /// Columns of the longest line (once cleaned).
+/// One row of the right pane under the file header.
+enum Row {
+    /// What is said about the Line comments of the file: a loading error (red) or the hidden ones.
+    Notice { text: String, error: bool },
+    /// Line `index` of the patch; `marked` when a published Line comment sits under it.
+    Patch { index: usize, marked: bool },
+    /// `<author> · <date>` of a Line comment, indented and cleaned.
+    CommentHead(String),
+    /// One line of the text of a Line comment, indented and cleaned.
+    CommentLine(String),
+}
+
+/// What a frame needs to know of a whole file: its rows, in order.
+struct FileRows {
+    rows: Vec<Row>,
+    /// Columns of the longest patch line (once cleaned).
     longest: usize,
 }
 
 impl DiffScreen {
-    /// Opened by `d` on the detail; starts loading the files at once.
+    /// Opened by `d` on the detail; starts loading the files and the Line comments at once.
     pub(crate) fn new(repo: RepoName, number: PrNumber, shared: &mut Shared) -> Self {
         let mut screen = Self::empty(repo, number);
         screen.load(shared);
@@ -180,7 +215,9 @@ impl DiffScreen {
             repo,
             number,
             load: Load::Loading,
-            pending: None,
+            comments: Comments::Loading,
+            pending_page: None,
+            pending_comments: None,
             selected: 0,
             scroll: 0,
             hscroll: 0,
@@ -188,7 +225,7 @@ impl DiffScreen {
             max_hscroll: Cell::new(0),
             page: Cell::new(0),
             list_offset: Cell::new(0),
-            measure: RefCell::new(None),
+            layout: RefCell::new(None),
         }
     }
 
@@ -200,14 +237,18 @@ impl DiffScreen {
         screen
     }
 
-    /// Requests the files; the content already shown stays until the answer comes.
+    /// Requests the files and the Line comments; the content already shown stays until the answers come.
     fn load(&mut self, shared: &mut Shared) {
         let client = shared.client().clone();
-        let repo = self.repo.clone();
-        let number = self.number;
-        self.pending = Some(
-            shared.spawn(async move { Outcome::Files(client.pull_files(&repo, number).await) }),
+        let (repo, number) = (self.repo.clone(), self.number);
+        self.pending_page = Some(
+            shared.spawn(async move { Outcome::DiffPage(load_page(&client, &repo, number).await) }),
         );
+        let client = shared.client().clone();
+        let (repo, number) = (self.repo.clone(), self.number);
+        self.pending_comments = Some(shared.spawn(async move {
+            Outcome::LineComments(client.line_comments(&repo, number).await)
+        }));
     }
 
     fn files(&self) -> &[FileChange] {
@@ -226,7 +267,7 @@ impl DiffScreen {
             .saturating_add_signed(step)
             .min(last);
         if next != self.selected {
-            self.measure.take();
+            self.layout.take();
             self.selected = next;
             self.scroll = 0;
             self.hscroll = 0;
@@ -261,9 +302,28 @@ impl DiffScreen {
                 self.hscroll = 0;
             }
         }
-        self.measure.take();
+        self.layout.take();
         self.load = Load::Loaded(files);
     }
+
+    /// Replaces the Line comments after a (re)load or a failure.
+    fn set_comments(&mut self, comments: Comments) {
+        self.layout.take();
+        self.comments = comments;
+    }
+}
+
+/// The Diff's load: `pull`, `pull_files`, `pull` again; `head` is kept only when both pulls agree on it.
+async fn load_page(
+    client: &gh_client::Client,
+    repo: &RepoName,
+    number: PrNumber,
+) -> gh_client::Result<DiffPage> {
+    let before = client.pull(repo, number).await?;
+    let files = client.pull_files(repo, number).await?;
+    let pull = client.pull(repo, number).await?;
+    let head = (before.head_sha == pull.head_sha).then(|| pull.head_sha.clone());
+    Ok(DiffPage { head, pull, files })
 }
 
 impl View for DiffScreen {
@@ -303,21 +363,39 @@ impl View for DiffScreen {
     }
 
     fn apply(&mut self, id: RequestId, outcome: Outcome, _shared: &mut Shared) -> Option<Outcome> {
-        if self.pending != Some(id) {
+        if self.pending_page == Some(id) {
+            self.pending_page = None;
+            match outcome {
+                Outcome::DiffPage(Ok(page)) => {
+                    tracing::debug!(files = page.files.len(), "changed files loaded");
+                    self.set_files(page.files);
+                }
+                Outcome::DiffPage(Err(error)) => {
+                    tracing::warn!(%error, "loading the changed files failed");
+                    self.load = Load::Failed(error_message("load the changed files", &error));
+                }
+                Outcome::TaskFailed => self.load = Load::Failed(super::TASK_FAILED.to_owned()),
+                other => return Some(other),
+            }
+        } else if self.pending_comments == Some(id) {
+            self.pending_comments = None;
+            match outcome {
+                Outcome::LineComments(Ok(comments)) => {
+                    tracing::debug!(comments = comments.len(), "line comments loaded");
+                    self.set_comments(Comments::Loaded(comments));
+                }
+                Outcome::LineComments(Err(error)) => {
+                    tracing::warn!(%error, "loading the line comments failed");
+                    let message = error_message("load the line comments", &error);
+                    self.set_comments(Comments::Failed(message));
+                }
+                Outcome::TaskFailed => {
+                    self.set_comments(Comments::Failed(super::TASK_FAILED.to_owned()));
+                }
+                other => return Some(other),
+            }
+        } else {
             return Some(outcome);
-        }
-        self.pending = None;
-        match outcome {
-            Outcome::Files(Ok(files)) => {
-                tracing::debug!(files = files.len(), "changed files loaded");
-                self.set_files(files);
-            }
-            Outcome::Files(Err(error)) => {
-                tracing::warn!(%error, "loading the changed files failed");
-                self.load = Load::Failed(error_message("load the changed files", &error));
-            }
-            Outcome::TaskFailed => self.load = Load::Failed(super::TASK_FAILED.to_owned()),
-            other => return Some(other),
         }
         None
     }
@@ -382,22 +460,27 @@ impl DiffScreen {
         frame.render_widget(Paragraph::new(lines), inner);
     }
 
-    /// The size of the patch of file `index`: measured by the first frame that draws it, then kept.
-    fn measure_of(&self, index: usize, patch: &str) -> Measure {
-        let mut cache = self.measure.borrow_mut();
-        match *cache {
-            Some((kept, measure)) if kept == index => measure,
-            _ => {
-                let (mut lines, mut longest) = (0_usize, 0_usize);
-                for line in patch.lines() {
-                    lines += 1;
-                    longest = longest.max(cols_of(&clean(line)));
-                }
-                let measure = Measure { lines, longest };
-                *cache = Some((index, measure));
-                measure
+    /// The rows of file `index`: built by the first frame that draws it, then kept.
+    fn layout_of(&self, file: &FileChange) -> FileRows {
+        let comments: Vec<&LineComment> = match &self.comments {
+            Comments::Loaded(all) => {
+                let mut of_file: Vec<&LineComment> = all
+                    .iter()
+                    .filter(|comment| comment.path == file.path)
+                    .collect();
+                of_file.sort_by_key(|comment| comment.id);
+                of_file
             }
-        }
+            Comments::Loading | Comments::Failed(_) => Vec::new(),
+        };
+        build_layout(
+            file.patch.as_deref().unwrap_or(""),
+            &comments,
+            match &self.comments {
+                Comments::Failed(message) => Some(message),
+                Comments::Loading | Comments::Loaded(_) => None,
+            },
+        )
     }
 
     fn render_patch(&self, frame: &mut Frame<'_>, area: Rect, index: usize, file: &FileChange) {
@@ -413,35 +496,150 @@ impl DiffScreen {
         );
         let rows = usize::from(body.height);
         self.page.set(rows);
+        let mut cache = self.layout.borrow_mut();
+        if !matches!(&*cache, Some((kept, _)) if *kept == index) {
+            *cache = Some((index, self.layout_of(file)));
+        }
+        let Some((_, layout)) = cache.as_ref() else {
+            return;
+        };
         let Some(patch) = file.patch.as_deref() else {
             self.max_scroll.set(0);
             self.max_hscroll.set(0);
-            frame.render_widget(
-                Paragraph::new(clean(&missing_patch_message(file)).into_owned())
-                    .wrap(Wrap { trim: false }),
-                body,
+            let mut lines: Vec<Line<'static>> = layout
+                .rows
+                .iter()
+                .map(|row| row_line(row, "", 0, width))
+                .collect();
+            lines.extend(
+                clean(&missing_patch_message(file))
+                    .lines()
+                    .map(|line| Line::from(line.to_owned())),
             );
+            frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), body);
             return;
         };
-        let measure = self.measure_of(index, patch);
-        let max_scroll = measure.lines.saturating_sub(rows);
-        let max_hscroll = measure.longest.saturating_sub(width);
+        let text_width = width.saturating_sub(MARGIN);
+        let max_scroll = layout.rows.len().saturating_sub(rows);
+        let max_hscroll = layout.longest.saturating_sub(text_width);
         self.max_scroll.set(max_scroll);
         self.max_hscroll.set(max_hscroll);
         let scroll = self.scroll.min(max_scroll);
         let hscroll = self.hscroll.min(max_hscroll);
-        let lines: Vec<Line<'static>> = patch
-            .lines()
-            .skip(scroll)
-            .take(rows)
-            .map(|raw| {
-                Line::from(Span::styled(
-                    window_cols(&clean(raw), hscroll, width),
-                    patch_style(raw),
-                ))
+        let window = || layout.rows.iter().skip(scroll).take(rows);
+        // The patch rows of the window are consecutive lines of the patch: walk the patch once from the first.
+        let first_line = window().find_map(|row| match row {
+            Row::Patch { index, .. } => Some(*index),
+            _ => None,
+        });
+        let mut raw_lines = patch.lines().skip(first_line.unwrap_or(0));
+        let lines: Vec<Line<'static>> = window()
+            .map(|row| match row {
+                Row::Patch { .. } => row_line(row, raw_lines.next().unwrap_or(""), hscroll, width),
+                _ => row_line(row, "", hscroll, width),
             })
             .collect();
         frame.render_widget(Paragraph::new(lines), body);
+    }
+}
+
+/// The rows of a file: its notices, then each line of `patch` followed by the published Line comments under it
+/// (`comments` are those of the file, in id order). `load_error` is the message of a failed Line comments load.
+fn build_layout(patch: &str, comments: &[&LineComment], load_error: Option<&String>) -> FileRows {
+    let numbered = number_lines(patch);
+    let mut under: HashMap<usize, Vec<&LineComment>> = HashMap::new();
+    let (mut outdated, mut whole_file) = (0_usize, 0_usize);
+    for comment in comments {
+        match comment.anchor {
+            Anchor::Line { side, line } => {
+                match numbered.iter().position(|at| at.holds(side, line)) {
+                    Some(at) => under.entry(at).or_default().push(comment),
+                    None => outdated += 1,
+                }
+            }
+            Anchor::Outdated => outdated += 1,
+            Anchor::File => whole_file += 1,
+        }
+    }
+    let mut rows = Vec::new();
+    if let Some(message) = load_error {
+        rows.push(Row::Notice {
+            text: message.clone(),
+            error: true,
+        });
+    }
+    if let Some(text) = hidden_notice(outdated, whole_file) {
+        rows.push(Row::Notice { text, error: false });
+    }
+    let mut longest = 0;
+    for (index, raw) in patch.lines().enumerate() {
+        longest = longest.max(cols_of(&clean(raw)));
+        let here = under.get(&index);
+        rows.push(Row::Patch {
+            index,
+            marked: here.is_some(),
+        });
+        for comment in here.into_iter().flatten() {
+            rows.push(Row::CommentHead(format!(
+                "    @{} · {}",
+                clean(&comment.author),
+                comment.created_at.date()
+            )));
+            rows.extend(
+                comment
+                    .body
+                    .lines()
+                    .map(|line| Row::CommentLine(format!("      {}", clean(line)))),
+            );
+        }
+    }
+    FileRows { rows, longest }
+}
+
+/// `<k> outdated line comments not shown.` and `<f> comments on the whole file not shown.` (singular for 1),
+/// joined by a space; `None` when both are 0.
+fn hidden_notice(outdated: usize, whole_file: usize) -> Option<String> {
+    let mut parts = Vec::new();
+    match outdated {
+        0 => {}
+        1 => parts.push("1 outdated line comment not shown.".to_owned()),
+        k => parts.push(format!("{k} outdated line comments not shown.")),
+    }
+    match whole_file {
+        0 => {}
+        1 => parts.push("1 comment on the whole file not shown.".to_owned()),
+        f => parts.push(format!("{f} comments on the whole file not shown.")),
+    }
+    (!parts.is_empty()).then(|| parts.join(" "))
+}
+
+/// One drawn row. `raw` is the patch line of a [`Row::Patch`]; the margin stays, the text is windowed from
+/// column `hscroll`. The other rows do not scroll sideways; they are cut to `width` with `…`.
+fn row_line(row: &Row, raw: &str, hscroll: usize, width: usize) -> Line<'static> {
+    match row {
+        Row::Patch { marked, .. } => {
+            let margin = if *marked { "• " } else { "  " };
+            Line::from(vec![
+                Span::raw(margin),
+                Span::styled(
+                    window_cols(&clean(raw), hscroll, width.saturating_sub(MARGIN)),
+                    patch_style(raw),
+                ),
+            ])
+        }
+        Row::Notice { text, error } => {
+            let text = truncate_cols(&clean(text), width);
+            if *error {
+                Line::from(text).red()
+            } else {
+                Line::from(text).add_modifier(Modifier::DIM)
+            }
+        }
+        Row::CommentHead(text) => Line::from(Span::styled(
+            truncate_cols(text, width),
+            Style::new().add_modifier(Modifier::BOLD | Modifier::DIM),
+        )),
+        Row::CommentLine(text) => Line::from(truncate_cols(text, width)),
     }
 }
 
@@ -729,6 +927,31 @@ mod tests {
     }
 
     #[test]
+    fn the_hidden_notice_counts_with_singular_and_plural() {
+        assert_eq!(hidden_notice(0, 0), None);
+        assert_eq!(
+            hidden_notice(1, 0).as_deref(),
+            Some("1 outdated line comment not shown.")
+        );
+        assert_eq!(
+            hidden_notice(3, 0).as_deref(),
+            Some("3 outdated line comments not shown.")
+        );
+        assert_eq!(
+            hidden_notice(0, 1).as_deref(),
+            Some("1 comment on the whole file not shown.")
+        );
+        assert_eq!(
+            hidden_notice(0, 2).as_deref(),
+            Some("2 comments on the whole file not shown.")
+        );
+        assert_eq!(
+            hidden_notice(2, 1).as_deref(),
+            Some("2 outdated line comments not shown. 1 comment on the whole file not shown.")
+        );
+    }
+
+    #[test]
     fn window_cols_cuts_by_columns() {
         assert_eq!(window_cols("abcdef", 0, 4), "abcd");
         assert_eq!(window_cols("abcdef", 2, 3), "cde");
@@ -762,49 +985,59 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_measure_of_the_patch_is_kept_until_the_file_changes() {
+    async fn the_rows_of_the_patch_are_kept_until_the_file_changes() {
         let mut screen = screen_with(vec![
             patch_file("+one\n+two\n+three"),
             PullFile::modified("b.rs", "+b"),
         ])
         .await;
         draw(&screen, 100, 20);
-        let (index, measure) = screen
-            .measure
-            .borrow()
-            .expect("measured by the first frame");
-        assert_eq!((index, measure.lines, measure.longest), (0, 3, 6));
-        // Same file: the kept measure is used, not computed again (a marker put in the cache shows).
+        {
+            let cache = screen.layout.borrow();
+            let (index, rows) = cache.as_ref().expect("built by the first frame");
+            assert_eq!((*index, rows.rows.len(), rows.longest), (0, 3, 6));
+        }
+        // Same file: the kept rows are used, not computed again (a marker put in the cache shows).
         screen
-            .measure
+            .layout
             .borrow_mut()
             .as_mut()
             .expect("cached")
             .1
-            .lines = 500;
+            .longest = 500;
         draw(&screen, 100, 20);
-        assert_eq!(screen.max_scroll.get(), 500 - screen.page.get());
-        // Another file, then new data: measured again.
+        assert!(
+            screen.max_hscroll.get() > 400,
+            "{}",
+            screen.max_hscroll.get()
+        );
+        // Another file, then new data, then new Line comments: built again.
         screen.select(1);
-        assert!(screen.measure.borrow().is_none());
+        assert!(screen.layout.borrow().is_none());
         draw(&screen, 100, 20);
-        assert_eq!(screen.max_scroll.get(), 0);
-        screen
-            .measure
-            .borrow_mut()
-            .as_mut()
-            .expect("cached")
-            .1
-            .lines = 500;
-        let again = fetch(vec![
-            PullFile::modified("a.rs", "+a"),
-            PullFile::modified("b.rs", "+b\n+c"),
-        ])
-        .await;
-        screen.set_files(again);
-        assert!(screen.measure.borrow().is_none());
-        draw(&screen, 100, 20);
-        assert_eq!(screen.max_scroll.get(), 0);
+        assert_eq!(screen.max_hscroll.get(), 0);
+        for change in 0..2 {
+            screen
+                .layout
+                .borrow_mut()
+                .as_mut()
+                .expect("cached")
+                .1
+                .longest = 500;
+            if change == 0 {
+                let again = fetch(vec![
+                    PullFile::modified("a.rs", "+a"),
+                    PullFile::modified("b.rs", "+b\n+c"),
+                ])
+                .await;
+                screen.set_files(again);
+            } else {
+                screen.set_comments(Comments::Loaded(Vec::new()));
+            }
+            assert!(screen.layout.borrow().is_none());
+            draw(&screen, 100, 20);
+            assert_eq!(screen.max_hscroll.get(), 0);
+        }
     }
 
     #[test]

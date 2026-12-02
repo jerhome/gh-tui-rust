@@ -175,6 +175,80 @@ impl State {
             ),
             demo_review(104, "alice", ReviewState::Pending, "Draft of my review"),
         ];
+        let head = first.head_sha.clone();
+        let demo_line_comment = |id: u64,
+                                 review: u64,
+                                 author: &str,
+                                 path: &str,
+                                 side: Side,
+                                 line: Option<u32>,
+                                 body: &str| {
+            PullReviewComment {
+                id,
+                review_id: Some(review),
+                in_reply_to_id: None,
+                author: Some(author.to_owned()),
+                body: body.to_owned(),
+                path: path.to_owned(),
+                subject_type: SubjectType::Line,
+                side,
+                line,
+                original_line: Some(line.unwrap_or(2)),
+                commit_id: head.clone(),
+                original_commit_id: head.clone(),
+                created_at: format!("2026-03-0{}T10:00:00Z", review - 100),
+            }
+        };
+        let mut reply = demo_line_comment(
+            304,
+            102,
+            "dave",
+            "README.md",
+            Side::Right,
+            Some(2),
+            "Agreed.",
+        );
+        reply.in_reply_to_id = Some(301);
+        first.line_comments = vec![
+            demo_line_comment(
+                301,
+                101,
+                "carol",
+                "README.md",
+                Side::Right,
+                Some(2),
+                "Better.",
+            ),
+            demo_line_comment(
+                302,
+                101,
+                "carol",
+                "docs/guide.md",
+                Side::Right,
+                Some(1),
+                "Maybe a shorter title?",
+            ),
+            demo_line_comment(
+                303,
+                102,
+                "dave",
+                "README.md",
+                Side::Left,
+                Some(2),
+                "The typo was here.",
+            ),
+            reply,
+            // Outdated: no current line.
+            demo_line_comment(
+                305,
+                103,
+                "erin",
+                "docs/guide.md",
+                Side::Right,
+                None,
+                "Is this still needed?",
+            ),
+        ];
         first.comments = vec![
             IssueComment {
                 id: 201,

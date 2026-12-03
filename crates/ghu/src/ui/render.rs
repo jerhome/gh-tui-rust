@@ -13,7 +13,8 @@ use super::{App, Notice};
 const SPINNER: [&str; 4] = ["|", "/", "-", "\\"];
 
 /// Draws the whole screen: header ` ghu · <title of the top screen>`, the top screen's body, then the footer: the
-/// question of a pending exit (T7), else the notice if any (red for an error), else `<spinner> Loading…` while busy, followed by `? help · q quit`.
+/// question of a pending exit, else the notice if any (red for an error), else `<spinner> Loading…` while busy,
+/// followed by `? help · q quit`.
 pub(crate) fn draw(frame: &mut Frame<'_>, app: &App) {
     let [header, body, footer] = Layout::vertical([
         Constraint::Length(1),

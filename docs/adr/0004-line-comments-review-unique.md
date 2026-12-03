@@ -711,7 +711,9 @@ ensemble gardé.
   l'en-tête. `Conversation (<k>)` compte les entrées affichées. Échec du chargement des Line comments : sous
   `Conversation (<k>)`, en rouge, `Cannot load the line comments: <raison>`, et les Reviews sont filtrées comme
   en 0.1 (sans compte). Compte = fonction pure `line_comment_counts(&[LineComment]) -> HashMap<u64, usize>`
-  (tests unitaires).
+  (tests unitaires). Note de #23 (choix réversible de la session principale) : le compte prend tout Line comment
+  publié qui porte le `review_id`, quel que soit son Anchor (Outdated et File compris : ils ont été publiés dans
+  cette Review).
 
 #### Confirmation de sortie (T7)
 
@@ -881,7 +883,9 @@ Recouvrements restants et parade :
   conditionnées par `changed()`, jamais vrai dans les tests de T5 et T6 ; un test de T5 ou T6 n'affirme jamais
   l'absence de toute autre ligne.
 - **Démo** : T9 (avancé) change ce que montre la conversation de la démo (`Conversation (5)`) ; seul
-  `tests/pr_detail.rs` le lit (`comment.rs:592` et `pr_detail.rs:329` construisent leur propre état). Parade :
+  `tests/pr_detail.rs` le lit (`comment.rs:592` et `pr_detail.rs:329` construisent leur propre état). Note de #23 :
+  le détail lit aussi la route des Line comments, donc une panne à usage unique injectée avant son ouverture y est
+  consommée ; un test de `tests/diff.rs` l'injecte maintenant après l'ouverture du détail. Parade :
   `git diff --stat` par lot avant fusion ; `qa` lance `cargo test --workspace` après chaque fusion.
 - **`ui.rs`** (T7) : seul lot à y toucher en vague 5 ; il y retire le `#[expect(dead_code)]` de
   `View::unpublished` (premier appel) sans changer sa signature.

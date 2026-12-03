@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use gh_client::{
     Affiliation, ApiBase, BodyProblem, Client, CommitSha, Error, FileStatus, MAX_BODY_CHARS,
-    Mergeable, MessageBody, PrNumber, PrState, PullFilter, RepoName, ReviewRequest, ReviewState,
-    Token, Verdict,
+    Mergeable, MessageBody, NewLineComment, PrNumber, PrState, PullFilter, RepoName, ReviewRequest,
+    ReviewState, Side, Token, Verdict,
 };
 use gh_fake::{
     Access, Failure, FailureResponse, FakeGitHub, Method, Pull, PullState, Repo, State, User,
@@ -1389,6 +1389,95 @@ async fn post_review_decodes_a_200_and_sends_the_body_of_each_request() {
         json,
         serde_json::json!({"event": "REQUEST_CHANGES", "body": "fix it", "commit_id": HEAD_SHA})
     );
+}
+
+fn line_comment(path: &str, side: Side, line: u32, body: &str) -> NewLineComment {
+    NewLineComment::new(
+        path,
+        side,
+        std::num::NonZeroU32::new(line).expect("line"),
+        MessageBody::new(body).expect("body"),
+    )
+}
+
+#[tokio::test]
+async fn post_review_sends_line_comments_in_the_given_order() {
+    let (url, heads) = scripted_server(1, |_, _, _| {
+        http_answer("200 OK", "", REVIEW_CREATED_EXAMPLE)
+    });
+    let request = ReviewRequest::Comment {
+        body: MessageBody::new("overall").expect("body"),
+    };
+    let comments = [
+        line_comment("src/z.rs", Side::Right, 12, "second file first"),
+        line_comment("src/a.rs", Side::Left, 3, "removed line"),
+        line_comment("src/a.rs", Side::Right, 1, "added line"),
+    ];
+    client_at(&url)
+        .post_review(&name("alice/notes"), pr(7), &sha(), &request, &comments)
+        .await
+        .expect("review");
+    let head = heads.recv_timeout(Duration::from_secs(5)).expect("head");
+    let sent = head.split_once("\r\n\r\n").expect("body").1;
+    let json: serde_json::Value = serde_json::from_str(sent).expect("json");
+    assert_eq!(
+        json,
+        serde_json::json!({
+            "event": "COMMENT",
+            "body": "overall",
+            "commit_id": HEAD_SHA,
+            "comments": [
+                {"path": "src/z.rs", "side": "RIGHT", "line": 12, "body": "second file first"},
+                {"path": "src/a.rs", "side": "LEFT", "line": 3, "body": "removed line"},
+                {"path": "src/a.rs", "side": "RIGHT", "line": 1, "body": "added line"},
+            ]
+        })
+    );
+}
+
+#[tokio::test]
+async fn post_review_omits_comments_when_there_is_none() {
+    let (url, heads) = scripted_server(1, |_, _, _| {
+        http_answer("200 OK", "", REVIEW_CREATED_EXAMPLE)
+    });
+    let request = ReviewRequest::Comment {
+        body: MessageBody::new("overall").expect("body"),
+    };
+    client_at(&url)
+        .post_review(&name("alice/notes"), pr(7), &sha(), &request, &[])
+        .await
+        .expect("review");
+    let head = heads.recv_timeout(Duration::from_secs(5)).expect("head");
+    let sent = head.split_once("\r\n\r\n").expect("body").1;
+    let json: serde_json::Value = serde_json::from_str(sent).expect("json");
+    assert!(json.get("comments").is_none(), "{json}");
+}
+
+#[tokio::test]
+async fn a_refused_review_with_line_comments_is_unprocessable_without_the_token() {
+    let body =
+        format!(r#"{{"message":"Validation Failed","errors":["line not in diff {SECRET}"]}}"#);
+    let (url, _heads) = scripted_server(1, move |_, _, _| {
+        http_answer("422 Unprocessable Entity", "", &body)
+    });
+    let comments = [line_comment("src/a.rs", Side::Right, 99, "secret text")];
+    let error = client_at(&url)
+        .post_review(
+            &name("alice/notes"),
+            pr(7),
+            &sha(),
+            &ReviewRequest::Approve { body: None },
+            &comments,
+        )
+        .await
+        .expect_err("422");
+    assert!(
+        matches!(&error, Error::Unprocessable { message } if message.starts_with("Validation Failed")),
+        "{error:?}"
+    );
+    assert_no_secret(&error);
+    let debug = format!("{comments:?}");
+    assert!(!debug.contains("secret text"), "body in Debug: {debug}");
 }
 
 #[tokio::test]

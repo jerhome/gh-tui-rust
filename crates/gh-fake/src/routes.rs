@@ -828,6 +828,136 @@ fn is_commit_id(text: &str) -> bool {
     matches!(text.len(), 40 | 64) && text.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+/// A line comment of a Review request that passed every check, ready to be stored.
+struct NewLineComment {
+    path: String,
+    body: String,
+    side: Side,
+    line: u32,
+}
+
+/// Parses `a[,b]` after the sign of a hunk header; only `a` matters.
+fn hunk_start(range: &str, sign: char) -> Option<u32> {
+    let range = range.strip_prefix(sign)?;
+    let (start, count) = range.split_once(',').unwrap_or((range, "1"));
+    count.parse::<u32>().ok()?;
+    start.parse().ok()
+}
+
+/// Parses `@@ -a[,b] +c[,d] @@…` into the first left and right line numbers.
+fn hunk_header(line: &str) -> Option<(u32, u32)> {
+    let mut parts = line.strip_prefix("@@ ")?.split(' ');
+    let left = hunk_start(parts.next()?, '-')?;
+    let right = hunk_start(parts.next()?, '+')?;
+    (parts.next()? == "@@").then_some((left, right))
+}
+
+/// Whether `patch` has a line numbered `line` on `side`: a removed line on the left, an added line on the right,
+/// a context line on both. Independent of the client's numbering on purpose (ADR 0004 § 2).
+fn patch_has_line(patch: &str, side: Side, line: u32) -> bool {
+    // None before the first valid header and after a broken one.
+    let mut counters: Option<(u32, u32)> = None;
+    for text in patch.lines() {
+        if text.starts_with("@@") {
+            counters = hunk_header(text);
+            continue;
+        }
+        let Some((left, right)) = counters else {
+            continue;
+        };
+        let (on_left, on_right) = match text.chars().next() {
+            Some('+') => (false, true),
+            Some('-') => (true, false),
+            Some('\\') => continue,
+            _ => (true, true),
+        };
+        let matches = (on_left && side == Side::Left && left == line)
+            || (on_right && side == Side::Right && right == line);
+        if matches {
+            return true;
+        }
+        let next = (
+            if on_left {
+                left.checked_add(1)
+            } else {
+                Some(left)
+            },
+            if on_right {
+                right.checked_add(1)
+            } else {
+                Some(right)
+            },
+        );
+        counters = match next {
+            (Some(l), Some(r)) => Some((l, r)),
+            _ => None,
+        };
+    }
+    false
+}
+
+/// Rule 2 and 3 of the line comments of a Review (ADR 0004 § 2): the first fault of the first bad entry.
+/// `files` are those of the version the Review targets.
+fn line_comments_of(
+    object: &serde_json::Map<String, Value>,
+    files: &[PullFile],
+) -> Result<Vec<NewLineComment>, &'static str> {
+    let Some(value) = object.get("comments") else {
+        return Ok(Vec::new());
+    };
+    let entries = value
+        .as_array()
+        .filter(|a| a.iter().all(Value::is_object))
+        .ok_or("comments must be an array of objects")?;
+    let mut comments = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let entry = entry
+            .as_object()
+            .expect("checked: every entry is an object");
+        let path = entry.get("path").and_then(Value::as_str);
+        let (Some(path), Some(_)) = (path, text_field(entry, "body")) else {
+            return Err("comments need a path and a body");
+        };
+        let line = entry
+            .get("line")
+            .and_then(Value::as_u64)
+            .filter(|l| *l >= 1)
+            .ok_or("line is required (the fake does not support position)")?;
+        let side = match entry.get("side") {
+            None => Side::Right,
+            Some(Value::String(s)) if s == "LEFT" => Side::Left,
+            Some(Value::String(s)) if s == "RIGHT" => Side::Right,
+            Some(_) => return Err("side must be LEFT or RIGHT"),
+        };
+        let patch = files
+            .iter()
+            .find(|f| f.filename == path)
+            .and_then(|f| f.patch.as_deref())
+            .ok_or("Path could not be resolved")?;
+        // An integer >= 1 beyond u32 cannot be in any patch: same answer as an absent line.
+        let line = u32::try_from(line).map_err(|_| "Line could not be resolved")?;
+        if !patch_has_line(patch, side, line) {
+            return Err("Line could not be resolved");
+        }
+        comments.push(NewLineComment {
+            path: path.to_owned(),
+            body: body_text(entry),
+            side,
+            line,
+        });
+    }
+    Ok(comments)
+}
+
+/// The body of a comment as sent (untrimmed); only called once `text_field` accepted it.
+fn body_text(entry: &serde_json::Map<String, Value>) -> String {
+    entry
+        .get("body")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned()
+}
+
 async fn create_review(
     AxState(app): AxState<App>,
     Path((owner, name, number)): Path<(String, String, String)>,
@@ -890,11 +1020,23 @@ async fn create_review(
         Some(Value::String(c)) if is_commit_id(c) => c.clone(),
         Some(_) => return review_refused("commit_id is not a valid commit SHA"),
     };
+    let files = if commit_id == pull.head_sha {
+        &pull.files
+    } else if let Some(earlier) = pull.previous_heads.iter().find(|h| h.sha == commit_id) {
+        &earlier.files
+    } else {
+        return review_refused("commit_id is not part of the pull request");
+    };
+    let line_comments = match line_comments_of(&object, files) {
+        Ok(comments) => comments,
+        Err(error) => return review_refused(error),
+    };
+    let is_head = commit_id == pull.head_sha;
 
     let (owner, repo_name, number) = (pull.owner.clone(), pull.repo.clone(), pull.number);
     let review = PullReview {
         id: state.next_id,
-        author: Some(me),
+        author: Some(me.clone()),
         state: review_state,
         body: object
             .get("body")
@@ -902,16 +1044,37 @@ async fn create_review(
             .unwrap_or_default()
             .to_owned(),
         submitted_at: (review_state != ReviewState::Pending).then(|| state.now.clone()),
-        commit_id,
+        commit_id: commit_id.clone(),
     };
     state.next_id += 1;
     let json = review_json(&review, &state);
     let now = state.now.clone();
+    let mut stored = Vec::with_capacity(line_comments.len());
+    for comment in line_comments {
+        stored.push(PullReviewComment {
+            id: state.next_id,
+            review_id: Some(review.id),
+            in_reply_to_id: None,
+            author: Some(me.clone()),
+            body: comment.body,
+            path: comment.path,
+            subject_type: SubjectType::Line,
+            side: comment.side,
+            // The fake does not map lines across versions: a comment on an earlier commit is Outdated.
+            line: is_head.then_some(comment.line),
+            original_line: Some(comment.line),
+            commit_id: commit_id.clone(),
+            original_commit_id: commit_id.clone(),
+            created_at: now.clone(),
+        });
+        state.next_id += 1;
+    }
     if let Some(pull) = state.pull_mut(&owner, &repo_name, number) {
         if review.state != ReviewState::Pending {
             pull.updated_at = now;
         }
         pull.reviews.push(review);
+        pull.line_comments.extend(stored);
     }
     axum::Json(json).into_response()
 }

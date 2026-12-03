@@ -18,7 +18,7 @@ use crate::wire::{
 use crate::{
     Affiliation, ApiBase, Comment, CommitSha, Error, FileChange, LineComment, MessageBody,
     NewLineComment, PrNumber, PullDetail, PullFilter, PullRequest, Repo, RepoName, Result, Review,
-    ReviewRequest, Token, User,
+    ReviewRequest, Side, Token, User,
 };
 
 /// Largest body read from one answer: a page of 100 repos is far below it; the limit only bounds memory.
@@ -328,7 +328,21 @@ impl Client {
         }
         json.insert("commit_id".to_owned(), commit.as_str().into());
         if !comments.is_empty() {
-            todo!("ADR 0004, #18: the comments[] array of a Review")
+            let entries = comments
+                .iter()
+                .map(|c| {
+                    serde_json::json!({
+                        "path": c.path,
+                        "side": match c.side {
+                            Side::Left => "LEFT",
+                            Side::Right => "RIGHT",
+                        },
+                        "line": c.line.get(),
+                        "body": c.body.as_str(),
+                    })
+                })
+                .collect();
+            json.insert("comments".to_owned(), serde_json::Value::Array(entries));
         }
         let answer = self
             .post(url, &serde_json::Value::Object(json), StatusCode::OK)

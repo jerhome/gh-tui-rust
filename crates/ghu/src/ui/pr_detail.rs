@@ -2,7 +2,10 @@
 //!
 //! Opened by `Enter` on the PR list. Loads a [`PrPage`] (four requests joined with `tokio::try_join!`, the first
 //! error wins) as one [`Outcome::PrPage`]. Opens [`super::diff::DiffScreen`] (`d`) and
-//! [`super::compose::ComposeScreen`] (`c`, `a`, `x`, only as [`actions`] allows).
+//! [`super::compose::ComposeScreen`] (`c`, `a`, `x`, `s`, only as [`actions`] allows).
+//!
+//! Owns the PR's [`UnpublishedSet`] (ADR 0004 § 5): created here, lent to the Diff and the compose screens, dropped
+//! with the screen.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -21,7 +24,8 @@ use super::compose::{ComposeScreen, Kind, Target};
 use super::diff::DiffScreen;
 use super::keys::{self, Binding, HelpRow};
 use super::text::{self, clean, markdown};
-use super::{Draft, Flow, Outcome, RequestId, Shared, Signal, View, error_message};
+use super::unpublished::UnpublishedSet;
+use super::{Flow, Outcome, RequestId, Shared, Signal, View, error_message};
 use crate::{KeyCode, KeyEvent, KeyModifiers};
 
 /// Everything the detail shows, loaded together.
@@ -51,10 +55,11 @@ enum Action {
     Comment,
     Approve,
     RequestChanges,
+    Submit,
 }
 
 /// Key table of this screen (help order). The publishing keys are offered only as [`actions`] allows.
-const TABLE: [Binding<Action>; 9] = [
+const TABLE: [Binding<Action>; 10] = [
     Binding {
         label: "Up/k",
         what: "Scroll up",
@@ -115,6 +120,12 @@ const TABLE: [Binding<Action>; 9] = [
         action: Action::RequestChanges,
         keys: &[(KeyCode::Char('x'), KeyModifiers::NONE)],
     },
+    Binding {
+        label: "s",
+        what: "Submit review",
+        action: Action::Submit,
+        keys: &[(KeyCode::Char('s'), KeyModifiers::NONE)],
+    },
 ];
 
 /// What the screen has to show.
@@ -142,10 +153,12 @@ pub(crate) struct PrDetailScreen {
     page: Cell<usize>,
     /// The wrapped rows of the content and the width they were wrapped to; emptied by each new `Load`.
     rows: RefCell<Option<(usize, Vec<Line<'static>>)>>,
+    /// [`UnpublishedSet::version`] when `rows` were built: another version builds them again.
+    rows_version: Cell<u64>,
     /// Scroll to the end when the next answer arrives (after a published Comment or Review).
     to_end: bool,
-    /// The text of a compose screen closed after a failed publication (`Signal::Kept`); the latest wins.
-    draft: Option<Draft>,
+    /// The Unpublished line comments of this PR, and the text kept after a failed publication.
+    unpublished: UnpublishedSet,
 }
 
 impl PrDetailScreen {
@@ -160,8 +173,9 @@ impl PrDetailScreen {
             max_scroll: Cell::new(0),
             page: Cell::new(0),
             rows: RefCell::new(None),
+            rows_version: Cell::new(0),
             to_end: false,
-            draft: None,
+            unpublished: UnpublishedSet::new(),
         };
         screen.load(shared);
         screen
@@ -210,25 +224,13 @@ impl PrDetailScreen {
         self.page.get().saturating_sub(1).max(1)
     }
 
-    /// The kept text for `kind` (`Signal::Kept`), moved out; `None` when the draft is of another kind (kept
-    /// then) or there is none.
-    fn take_draft(&mut self, kind: Kind) -> Option<String> {
-        if self.draft.as_ref()?.kind != kind {
-            return None;
-        }
-        self.draft.take().map(|draft| draft.text)
-    }
-
-    /// The compose screen for `kind`, if the loaded PR allows it; nothing otherwise.
+    /// The compose screen for `kind`, if the loaded PR allows it; nothing otherwise. A Review without Verdict
+    /// (`s`) needs at least one Unpublished line comment.
     fn open_compose(&mut self, kind: Kind) -> Flow {
         let Load::Loaded(page) = &self.load else {
             return Flow::Handled;
         };
-        let allowed = match (actions(&page.pull, &page.viewer), kind) {
-            (Actions::All, _) | (Actions::CommentOnly, Kind::Comment) => true,
-            (Actions::CommentOnly | Actions::None(_), _) => false,
-        };
-        if !allowed {
+        if !allowed(actions(&page.pull, &page.viewer), kind, &self.unpublished) {
             return Flow::Handled;
         }
         let target = Target {
@@ -236,8 +238,13 @@ impl PrDetailScreen {
             number: self.number,
             head: page.pull.head_sha.clone(),
         };
-        let draft = self.take_draft(kind);
-        Flow::Push(Box::new(ComposeScreen::new(target, kind, draft)))
+        let draft = self.unpublished.take_draft(kind);
+        Flow::Push(Box::new(ComposeScreen::new(
+            target,
+            kind,
+            draft,
+            self.unpublished.clone(),
+        )))
     }
 }
 
@@ -259,9 +266,15 @@ impl View for PrDetailScreen {
             Some(Action::PageDown) => self.scroll_down(self.page_rows()),
             Some(Action::Refresh) => self.load(shared),
             Some(Action::Diff) => {
+                let viewer = match &self.load {
+                    Load::Loaded(page) => Some(page.viewer.clone()),
+                    Load::Loading | Load::Failed(_) => None,
+                };
                 return Flow::Push(Box::new(DiffScreen::new(
                     self.repo.clone(),
                     self.number,
+                    viewer,
+                    self.unpublished.clone(),
                     shared,
                 )));
             }
@@ -272,6 +285,7 @@ impl View for PrDetailScreen {
             Some(Action::RequestChanges) => {
                 return self.open_compose(Kind::Review(Some(Verdict::RequestChanges)));
             }
+            Some(Action::Submit) => return self.open_compose(Kind::Review(None)),
             None => return Flow::Ignored,
         }
         Flow::Handled
@@ -289,6 +303,7 @@ impl View for PrDetailScreen {
                     reviews = page.reviews.len(),
                     "pull request loaded"
                 );
+                self.unpublished.seen_head(&page.pull.head_sha);
                 self.load = Load::Loaded(page);
                 self.rows.take();
                 if std::mem::take(&mut self.to_end) {
@@ -319,21 +334,30 @@ impl View for PrDetailScreen {
                 self.load(shared);
                 self.to_end = true;
             }
-            Signal::Kept(draft) => self.draft = Some(draft),
+            Signal::Kept(draft) => self.unpublished.keep_draft(draft),
         }
+    }
+
+    /// The detail owns the PR's Unpublished line comments: closing it drops them.
+    fn unpublished(&self) -> usize {
+        self.unpublished.len()
     }
 
     fn render(&self, frame: &mut Frame<'_>, area: Rect) {
         let width = usize::from(area.width.saturating_sub(2));
         let height = usize::from(area.height.saturating_sub(2));
         let mut cache = self.rows.borrow_mut();
+        let version = self.unpublished.version();
+        if self.rows_version.replace(version) != version {
+            *cache = None;
+        }
         if cache
             .as_ref()
             .is_none_or(|(wrapped_to, _)| *wrapped_to != width)
         {
             let lines = match &self.load {
                 Load::Loading => Vec::new(),
-                Load::Loaded(page) => content_lines(page),
+                Load::Loaded(page) => content_lines(page, &self.unpublished),
                 Load::Failed(message) => vec![Line::from(message.clone()).red()],
             };
             let rows = lines.iter().flat_map(|line| wrap(line, width)).collect();
@@ -353,9 +377,21 @@ impl View for PrDetailScreen {
     }
 }
 
+/// Whether `kind` may be written on a PR with these `actions`: a Comment unless refused, a Verdict only on
+/// `All`, a Review without Verdict (`s`) unless refused and only with at least one Unpublished line comment. A
+/// Line comment is written from the Diff only. The one rule of the detail and the Diff.
+pub(crate) fn allowed(actions: Actions, kind: Kind, unpublished: &UnpublishedSet) -> bool {
+    match (actions, kind) {
+        (Actions::None(_), _) | (_, Kind::LineComment) => false,
+        (_, Kind::Review(None)) => !unpublished.is_empty(),
+        (Actions::All, _) | (Actions::CommentOnly, Kind::Comment) => true,
+        (Actions::CommentOnly, Kind::Review(Some(_))) => false,
+    }
+}
+
 /// The lines of the detail (ADR 0003 § 4), before wrapping. Every text from the network goes through `clean`
-/// (here or in `markdown`).
-fn content_lines(page: &PrPage) -> Vec<Line<'static>> {
+/// (here or in `markdown`). Under the actions line, what `unpublished` says (ADR 0004 § 6).
+fn content_lines(page: &PrPage, unpublished: &UnpublishedSet) -> Vec<Line<'static>> {
     let pull = &page.pull;
     let mut lines = vec![
         Line::from(format!("{} {}", pull.number, clean(&pull.title))).bold(),
@@ -370,10 +406,14 @@ fn content_lines(page: &PrPage) -> Vec<Line<'static>> {
         ))
         .dim(),
         Line::from(verdicts_text(&page.reviews)),
-        Line::from(actions_text(actions(pull, &page.viewer))),
-        Line::default(),
-        Line::from("Description").bold(),
+        Line::from(actions_text(
+            actions(pull, &page.viewer),
+            !unpublished.is_empty(),
+        )),
     ];
+    lines.extend(unpublished.detail_lines());
+    lines.push(Line::default());
+    lines.push(Line::from("Description").bold());
     match pull.body.as_deref().filter(|body| !body.is_empty()) {
         Some(body) => lines.extend(markdown(body, 0)),
         None => lines.push(Line::from("No description.")),
@@ -426,14 +466,32 @@ fn verdicts_text(reviews: &[Review]) -> String {
     }
 }
 
-/// The line of actions (and, when something is refused, why).
-fn actions_text(actions: Actions) -> &'static str {
-    match actions {
-        Actions::All => "c Comment · a Approve · x Request changes · d Diff",
-        Actions::CommentOnly => "c Comment · d Diff · Verdicts are not offered on your own PR.",
-        Actions::None(Refusal::Archived) => "d Diff · This repo is archived: read-only.",
-        Actions::None(Refusal::Closed) => "d Diff · This PR is closed: no comment or review.",
-        Actions::None(Refusal::Merged) => "d Diff · This PR is merged: no comment or review.",
+/// The line of actions (and, when something is refused, why); `s Submit review` when `unpublished` (at least one
+/// Unpublished line comment) and something may be published.
+fn actions_text(actions: Actions, unpublished: bool) -> String {
+    match (actions, unpublished) {
+        (Actions::All, false) => "c Comment · a Approve · x Request changes · d Diff".to_owned(),
+        (Actions::All, true) => {
+            "c Comment · a Approve · x Request changes · s Submit review · d Diff".to_owned()
+        }
+        (Actions::CommentOnly, false) => {
+            "c Comment · d Diff · Verdicts are not offered on your own PR.".to_owned()
+        }
+        (Actions::CommentOnly, true) => {
+            "c Comment · s Submit review · d Diff · Verdicts are not offered on your own PR."
+                .to_owned()
+        }
+        (Actions::None(refusal), _) => format!("d Diff · {}", refusal_text(refusal)),
+    }
+}
+
+/// Why nothing can be published: `This repo is archived: read-only.`, `This PR is closed: no comment or
+/// review.`, `This PR is merged: no comment or review.` (the detail's actions line and the Diff's notice).
+pub(crate) fn refusal_text(refusal: Refusal) -> &'static str {
+    match refusal {
+        Refusal::Archived => "This repo is archived: read-only.",
+        Refusal::Closed => "This PR is closed: no comment or review.",
+        Refusal::Merged => "This PR is merged: no comment or review.",
     }
 }
 
@@ -696,6 +754,7 @@ mod tests {
     use ratatui::style::Modifier;
     use tokio::sync::mpsc;
 
+    use crate::ui::Draft;
     use crate::ui::text::Rng;
 
     /// A fake server holding PR #1 of `alice/notes` (signed-in user `alice`) and a client for it; the server
@@ -1038,8 +1097,9 @@ mod tests {
             max_scroll: Cell::new(0),
             page: Cell::new(0),
             rows: RefCell::new(None),
+            rows_version: Cell::new(0),
             to_end: false,
-            draft: None,
+            unpublished: UnpublishedSet::new(),
         };
         let mut wide = Terminal::new(TestBackend::new(100, 10)).expect("terminal");
         assert!(drawn(&mut wide, &screen).contains("a failure"));
@@ -1057,6 +1117,34 @@ mod tests {
             other.contains("a failure") && !other.contains("kept rows"),
             "{other}"
         );
+    }
+
+    #[test]
+    fn the_detail_owns_its_unpublished_line_comments_and_counts_them() {
+        let screen = PrDetailScreen {
+            repo: RepoName::new("alice", "notes").expect("repo name"),
+            number: PrNumber::new(1).expect("number"),
+            load: Load::Loading,
+            pending: None,
+            scroll: 0,
+            max_scroll: Cell::new(0),
+            page: Cell::new(0),
+            rows: RefCell::new(None),
+            rows_version: Cell::new(0),
+            to_end: false,
+            unpublished: UnpublishedSet::new(),
+        };
+        assert_eq!(screen.unpublished(), 0);
+        let lent = screen.unpublished.clone();
+        let key = crate::ui::unpublished::LineKey {
+            path: "a.rs".to_owned(),
+            side: gh_client::Side::Right,
+            line: std::num::NonZeroU32::new(1).expect("line"),
+        };
+        let head = gh_client::CommitSha::parse(&"a".repeat(40)).expect("sha");
+        lent.put(key, gh_client::MessageBody::new("t").expect("text"), &head)
+            .expect("put");
+        assert_eq!(screen.unpublished(), 1, "the lent handle is the same set");
     }
 
     #[tokio::test]
@@ -1094,14 +1182,16 @@ mod tests {
         assert!(!screen.to_end);
         // Another kind leaves it in place; the same kind takes it once.
         assert_eq!(
-            screen.take_draft(Kind::Review(Some(Verdict::Approve))),
+            screen
+                .unpublished
+                .take_draft(Kind::Review(Some(Verdict::Approve))),
             None
         );
         assert_eq!(
-            screen.take_draft(Kind::Comment).as_deref(),
+            screen.unpublished.take_draft(Kind::Comment).as_deref(),
             Some("kept text")
         );
-        assert_eq!(screen.take_draft(Kind::Comment), None);
+        assert_eq!(screen.unpublished.take_draft(Kind::Comment), None);
         // The latest draft wins.
         for text in ["first", "second"] {
             screen.signal(
@@ -1114,6 +1204,7 @@ mod tests {
         }
         assert_eq!(
             screen
+                .unpublished
                 .take_draft(Kind::Review(Some(Verdict::RequestChanges)))
                 .as_deref(),
             Some("second")

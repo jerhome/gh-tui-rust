@@ -911,6 +911,30 @@ signalés à l'utilisateur).
   pour montrer les rangées d'information au-dessus du patch (et plus tard celles de T8) ; ailleurs, la vue bouge le
   moins possible pour garder la rangée du curseur visible.
 
+**Note de #18 (2026-12-03, T4, session principale)** : écarts jugés acceptables par les relectures Standards et Spec.
+
+- **Découpage** : T4 a été fait en quatre lots (`docs/design/t4-preparation.md`) : T4-fake et T4-client, puis
+  l'aller-retour par `qa`, puis T4-tui (opus). Le travail « vague 1 » du faux serveur et du client pour T4 n'avait
+  pas été fait avec T2. T4-tui a ajouté lui-même les outils de harnais du § 3 de la préparation, avec l'accord de
+  la session principale, parce qu'il était seul dans `ghu`.
+- **Approve et Request changes** emportent déjà les Line comments de l'ensemble (`comments[]`, commit de
+  l'ensemble, ensemble vidé après succès, `confirm_lines()` à la confirmation), conformément au § 7. Il reste
+  pour **T6** la notice de succès avec le compte (`Review published: Approve, <n> line comments.`) et
+  `tests/review_line_comments.rs`.
+- **Bandeau** (§ 6, « Rangées ») : `banner()` est dessiné en rangée fixe au-dessus de l'en-tête du fichier, qui
+  est lui-même fixe depuis la 0.1, et non dans les rangées qui défilent. **T8** : la rangée `Row::Stale`
+  (`diff.rs`) est dessinée sans `truncate_cols` ; la couper avec `…` comme les rangées de commentaire.
+- **Sans lecteur en T4** (`cfg_attr(not(test), expect(dead_code))`) : `count_in` et `in_file` (T5), `changed`
+  (T8), `files` (aucun lecteur prévu : `confirm_lines` compte les fichiers lui-même ; à retirer s'il n'en a
+  toujours pas à la fin de la 0.2).
+- **Proposition `LinePos` et méthodes sur `Kind`** (préparation § 2) : non prise ; à revoir avec T6, qui ajoute
+  des cas selon `Kind` dans `compose.rs`.
+- **Refus de `c`** (motif, autre version, tête inconnue) : `Notice::Error`, comme les autres refus de saisie.
+- **Test de l'autre version** (`tests/line_comment.rs`) : il change `head_sha` directement dans l'état du faux ;
+  **T8** le réécrit avec `Pull::push` (l'ancien commit reste alors connu, comme sur GitHub).
+- **Faux serveur** : un `line` entier `>= 1` trop grand pour u32 reçoit `Line could not be resolved` (ligne absente
+  du patch). La règle 1 du § 2 vaut pour toute Review, même sans Line comment.
+
 ## Risques
 
 | Risque | Déclencheur | Détection | Parade | Retour arrière |

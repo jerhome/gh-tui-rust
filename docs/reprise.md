@@ -1,6 +1,6 @@
 # Point de reprise (versionné)
 
-Mis à jour le 2026-12-02 16:52.
+Mis à jour le 2026-12-03 17:38.
 
 ## État
 
@@ -19,6 +19,14 @@ Mis à jour le 2026-12-02 16:52.
   c Comment, confirmation, publication sur le faux).
 
 ## Prochaine action
+
+**2026-12-03 17:38 : #23 (T9) FERMÉ, fusionné dans `main`.** Conversation du détail : Reviews faites de Line comments
+affichées avec leur compte (`· <k> line comments`), échec seul de la route : message rouge, Reviews filtrées comme en
+0.1. `qa` OK (mutations), relectures Standards et Spec OK, 5 mineurs corrigés (dont 2 notes à l'ADR 0004).
+Préparation de T4 par l'architecte : `docs/design/t4-preparation.md`. **Constat : le client (`post_review` avec
+Line comments, `todo!()`) et le faux serveur (`comments[]`, `previous_heads`, 422) ne sont pas prêts pour #18** ;
+découpage proposé : T4-fake et T4-client (sonnet, en parallèle), `qa` sur `fake_roundtrip.rs`, puis T4-tui (opus).
+**Prochaine action (par l'utilisateur)** : `/mattpocock-skills:implement #18`.
 
 **2026-12-02 16:52 : #17 (T3) FERMÉ, fusionné dans `main`.** Curseur de ligne du Diff (`Up/k`, `Down/j`, `PgUp`,
 `PgDn`, vue qui suit au rendu, `n` / `p` en haut, défilement horizontal inchangé), tests dans

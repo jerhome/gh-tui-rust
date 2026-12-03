@@ -6,12 +6,8 @@ mod support;
 
 use gh_fake::{Pull, PullFile, PullReviewComment, Side, SubjectType};
 use ghu::KeyCode;
+use support::line_comments::{A_PATCH, B_PATCH, keep_line_comment};
 use support::{Harness, notes_state};
-
-/// `a.rs`: context (1/1), removed (left 2), added (right 2), context (3/3).
-const A_PATCH: &str = "@@ -1,3 +1,3 @@\n context\n-removed\n+added\n tail";
-/// `b.rs`: context (10/10), added (right 11), context (11/12).
-const B_PATCH: &str = "@@ -10,2 +10,3 @@\n keep\n+new line\n end";
 
 /// A published Line comment of the fake, by `carol` on `path`, on the head of PR #1.
 fn published(id: u64, path: &str, side: Side, line: u32, body: &str) -> PullReviewComment {
@@ -53,12 +49,7 @@ async fn diff_of(comments: Vec<PullReviewComment>) -> Harness {
 
 /// On the Diff: cursor to `line`, `c`, types `text`, `Ctrl-S`; waits for the notice of a kept comment.
 async fn keep(app: &mut Harness, line: &str, text: &str) {
-    app.cursor_to(line);
-    app.press(KeyCode::Char('c'));
-    app.wait_for("Ctrl-S keep").await;
-    app.type_text(text);
-    app.ctrl('s');
-    app.wait_for("Line comment saved, not published yet.").await;
+    keep_line_comment(app, line, text).await;
     app.settle().await;
 }
 

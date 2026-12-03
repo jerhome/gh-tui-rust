@@ -6,14 +6,14 @@ mod support;
 use std::time::Duration;
 
 use gh_fake::{
-    Failure, FailureResponse, FakeGitHub, Method, Pull, PullReview, PullState, RecordedRequest,
-    Repo, ReviewState, State, User,
+    FailureResponse, FakeGitHub, Method, Pull, PullReview, PullState, RecordedRequest, Repo,
+    ReviewState, State, User,
 };
 use ghu::{KeyCode, KeyModifiers};
 use support::Harness;
+use support::line_comments::{fail_once, only_review};
 
 const HINT: &str = "Ctrl-S publish… · Ctrl-E editor · Esc cancel";
-const REVIEWS: &str = "/repos/alice/notes/pulls/1/reviews";
 const HEAD: &str = "00000000000000000000000000000000000000a1";
 
 fn state_with(pulls: Vec<Pull>) -> State {
@@ -96,28 +96,6 @@ fn assert_on_screen(app: &mut Harness, needle: &str) {
         screen.contains(needle),
         "{needle:?} not on screen:\n{screen}"
     );
-}
-
-/// The only POST the fake received: a Review on PR #1.
-fn only_review(app: &Harness) -> RecordedRequest {
-    let mut posts = posts(app);
-    assert_eq!(posts.len(), 1, "{posts:?}");
-    let post = posts.remove(0);
-    assert_eq!(post.path, REVIEWS);
-    assert!(post.body.is_some(), "a JSON body");
-    post
-}
-
-/// Injects `response` once on the POST of the reviews of PR #1.
-fn fail_once(app: &Harness, response: FailureResponse) {
-    app.fake.with_state(|s| {
-        s.failures.push(Failure {
-            method: Method::Post,
-            path: REVIEWS.into(),
-            response,
-            remaining: Some(1),
-        });
-    });
 }
 
 const REFUSED: &str = "GitHub refused the review (422). If you started a review on the website (pending review), submit or delete it there; or the PR changed: press Esc, then r to refresh; the text comes back when you open the review again.";

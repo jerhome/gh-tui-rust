@@ -5,6 +5,8 @@
 //! `GHU_API_URL` to the fake server unless a test overrides it on purpose.
 #![allow(dead_code)]
 
+pub mod line_comments;
+
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};

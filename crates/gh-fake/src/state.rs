@@ -439,13 +439,27 @@ impl Pull {
     /// comment published on the old commit stays under its line after a push; the 0.2 test guide warns that the
     /// real GitHub keeps such a comment on an unchanged line. `sha` is not checked. Never panics.
     pub fn push(&mut self, sha: &str, files: Vec<PullFile>) {
-        todo!("ADR 0004, #22: push {sha} ({} files)", files.len())
+        let old = PullHead {
+            sha: std::mem::replace(&mut self.head_sha, sha.to_owned()),
+            files: std::mem::replace(&mut self.files, files),
+        };
+        self.previous_heads.push(old);
+        self.outdate_line_comments();
     }
 
     /// Same as [`Pull::push`], but the old head is dropped (not kept in [`Pull::previous_heads`]): a Review on it
     /// then gets 422 `commit_id is not part of the pull request`. Never panics.
     pub fn force_push(&mut self, sha: &str, files: Vec<PullFile>) {
-        todo!("ADR 0004, #22: force-push {sha} ({} files)", files.len())
+        self.head_sha = sha.to_owned();
+        self.files = files;
+        self.outdate_line_comments();
+    }
+
+    /// Every Line comment with a `line` becomes Outdated (the fake does not map lines across versions).
+    fn outdate_line_comments(&mut self) {
+        for comment in &mut self.line_comments {
+            comment.line = None;
+        }
     }
 }
 

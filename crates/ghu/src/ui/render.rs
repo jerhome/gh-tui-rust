@@ -7,6 +7,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph};
 
 use super::keys::{GLOBAL, HelpRow, help_rows};
+use super::unpublished::plural;
 use super::{App, Notice};
 
 /// Spinner frames shown before `Loading`.
@@ -53,12 +54,12 @@ pub(crate) fn draw(frame: &mut Frame<'_>, app: &App) {
 /// comments? y / n`. The count is read live, from what the confirmed exit would drop.
 fn discard_question(app: &App) -> String {
     let count = app.confirm.map_or(0, |exit| app.at_risk(exit));
-    let noun = if count == 1 {
-        "line comment"
-    } else {
-        "line comments"
-    };
-    format!("Discard {count} unpublished {noun}? y / n")
+    let what = plural(
+        count,
+        "unpublished line comment",
+        "unpublished line comments",
+    );
+    format!("Discard {what}? y / n")
 }
 
 /// The key help, centred over `area`.

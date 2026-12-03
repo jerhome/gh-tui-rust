@@ -435,8 +435,11 @@ async fn a_422_with_line_comments_says_so_and_keeps_them_and_the_text() {
 async fn c_on_another_version_than_the_line_comments_is_refused_with_how_to_get_out() {
     let mut app = diff_of(pull_by("bob")).await;
     keep_line_comment(&mut app, "+added", "on the first version").await;
-    app.fake
-        .with_state(|s| s.pulls[0].head_sha = format!("{:040x}", 2));
+    app.fake.with_state(|s| {
+        let pull = &mut s.pulls[0];
+        let files = pull.files.clone();
+        pull.push(&format!("{:040x}", 2), files);
+    });
     app.press(KeyCode::Char('r'));
     app.settle().await;
     app.cursor_to(" tail");

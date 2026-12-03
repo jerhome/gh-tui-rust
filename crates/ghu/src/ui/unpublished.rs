@@ -12,8 +12,10 @@
 //! One version per set: every comment of a set was written on the same commit ([`UnpublishedSet::commit`]), set
 //! by the first one and forgotten when the set becomes empty; [`UnpublishedSet::put`] refuses another one.
 //!
-//! `banner`, `stale_in_file` and the changed-PR lines of `confirm_lines` and `detail_lines` are written by T8
-//! (#22); until then the first two answer nothing.
+//! When the PR changed since the comments were written (`UnpublishedSet::changed`: the latest seen head differs
+//! from their commit), `banner`, `detail_lines` (which ends with the banner) and the changed-PR line of
+//! `confirm_lines` say so (T8, #22). `stale_in_file` does not read the seen head: it compares the commit of the
+//! comments with the head given by the caller (the Diff's own).
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -27,6 +29,7 @@ use ratatui::text::Line;
 
 use super::Draft;
 use super::compose::Kind;
+use super::text::clean;
 
 /// Where an Unpublished line comment is: one line of one side of one file. At most one comment per key.
 /// Ordered by path, side, line (the order of [`UnpublishedSet::to_publish`]).
@@ -126,9 +129,40 @@ impl Inner {
         self.bump();
     }
 
-    /// The banner: `None` until T8 (#22) writes it.
-    fn banner(&self) -> Option<Line<'static>> {
-        None
+    /// `Some(len)` when not empty and the latest seen head differs from the commit of the comments.
+    fn changed(&self) -> Option<usize> {
+        match (&self.commit, &self.seen) {
+            (Some(commit), Some(seen)) if commit != seen => Some(self.comments.len()),
+            _ => None,
+        }
+    }
+
+    fn stale_in_file(&self, path: &str, head: Option<&CommitSha>) -> Vec<Line<'static>> {
+        let Some(commit) = self.commit.as_ref().filter(|commit| Some(*commit) != head) else {
+            return Vec::new();
+        };
+        let mut rows = Vec::new();
+        for (key, text) in self.comments.iter().filter(|(key, _)| key.path == path) {
+            let removed = match key.side {
+                Side::Left => " (removed line)",
+                Side::Right => "",
+            };
+            rows.push(
+                Line::from(format!(
+                    "Written on {}, line {}{removed}:",
+                    commit.short(),
+                    key.line
+                ))
+                .yellow()
+                .dim(),
+            );
+            rows.extend(
+                text.as_str()
+                    .lines()
+                    .map(|line| Line::from(format!("      {}", clean(line))).yellow()),
+            );
+        }
+        rows
     }
 
     fn take_draft(&mut self, kind: Kind) -> Option<String> {
@@ -139,8 +173,17 @@ impl Inner {
     }
 }
 
+/// The banner of a PR that changed since `count` (>= 1) Line comments were written.
+fn banner_line(count: usize) -> Line<'static> {
+    let text = format!(
+        "The PR changed since you wrote {}.",
+        plural(count, "line comment", "line comments")
+    );
+    Line::from(text).yellow().bold()
+}
+
 /// `1 <one>` or `<n> <many>`.
-fn plural(n: usize, one: &str, many: &str) -> String {
+pub(crate) fn plural(n: usize, one: &str, many: &str) -> String {
     if n == 1 {
         format!("1 {one}")
     } else {
@@ -270,11 +313,9 @@ impl UnpublishedSet {
     /// The comments of `path` written on another version than `head` (`commit() != head`, or `head` `None`
     /// while the set is not empty), as read-only rows for the Diff under the file header: per comment,
     /// `Written on <short>, line <n>:` or `Written on <short>, line <n> (removed line):` (yellow, dim), then its
-    /// text lines preceded by 6 spaces, each line through `text::clean`. Sorted by side, line. Empty until T8
-    /// (#22) writes it.
+    /// text lines preceded by 6 spaces, each line through `text::clean`. Sorted by side, line.
     pub(crate) fn stale_in_file(&self, path: &str, head: Option<&CommitSha>) -> Vec<Line<'static>> {
-        let _ = (path, head);
-        Vec::new()
+        self.0.borrow().stale_in_file(path, head)
     }
 
     /// What `post_review` sends, sorted by path, side, line.
@@ -296,19 +337,8 @@ impl UnpublishedSet {
 
     /// `Some(len)` when not empty and the latest seen head differs from [`UnpublishedSet::commit`]: the PR
     /// changed since.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "ADR 0004: read by the banner and the confirmation, T8 (#22)"
-        )
-    )]
     pub(crate) fn changed(&self) -> Option<usize> {
-        let inner = self.0.borrow();
-        match (&inner.commit, &inner.seen) {
-            (Some(commit), Some(seen)) if commit != seen => Some(inner.comments.len()),
-            _ => None,
-        }
+        self.0.borrow().changed()
     }
 
     /// Incremented by every change (`put`, `remove`, `clear`, `seen_head`): screens that cache rows compare it.
@@ -344,33 +374,37 @@ impl UnpublishedSet {
             ))
             .yellow(),
         ];
-        lines.extend(inner.banner());
+        lines.extend(inner.changed().map(banner_line));
         lines
     }
 
     /// The banner, also the last line of `detail_lines`: `Some` when [`UnpublishedSet::changed`], exactly
     /// `The PR changed since you wrote <n> line comments.` (`… you wrote 1 line comment.`), yellow and bold.
-    /// `None` until T8 (#22) writes it.
     pub(crate) fn banner(&self) -> Option<Line<'static>> {
-        self.0.borrow().banner()
+        self.changed().map(banner_line)
     }
 
     /// Lines of a Review's confirmation when the set is not empty: `<n> line comments in <f> files`, then
     /// `Written on <short>; the PR changed since.` when [`UnpublishedSet::changed`] (T8). Empty when the set is
     /// empty.
     pub(crate) fn confirm_lines(&self) -> Vec<String> {
-        let (count, files) = {
-            let inner = self.0.borrow();
-            (inner.comments.len(), inner.files())
-        };
+        let inner = self.0.borrow();
+        let (count, files) = (inner.comments.len(), inner.files());
         if count == 0 {
             return Vec::new();
         }
-        vec![format!(
+        let mut lines = vec![format!(
             "{} in {}",
             plural(count, "line comment", "line comments"),
             plural(files, "file", "files")
-        )]
+        )];
+        if let (Some(_), Some(commit)) = (inner.changed(), &inner.commit) {
+            lines.push(format!(
+                "Written on {}; the PR changed since.",
+                commit.short()
+            ));
+        }
+        lines
     }
 }
 
@@ -597,17 +631,135 @@ mod tests {
         let set = UnpublishedSet::new();
         set.put(key("a.rs", Side::Right, 1), body("one"), &sha('a'))
             .expect("put");
-        let text = |lines: Vec<Line<'static>>| -> Vec<String> {
-            lines.iter().map(ToString::to_string).collect()
-        };
-        assert_eq!(text(set.detail_lines()), ["1 unpublished line comment"]);
+        assert_eq!(text_of(&set.detail_lines()), ["1 unpublished line comment"]);
         assert_eq!(set.confirm_lines(), ["1 line comment in 1 file"]);
         set.put(key("a.rs", Side::Left, 1), body("two"), &sha('a'))
             .expect("put");
         set.put(key("b.rs", Side::Right, 1), body("three"), &sha('a'))
             .expect("put");
-        assert_eq!(text(set.detail_lines()), ["3 unpublished line comments"]);
+        assert_eq!(
+            text_of(&set.detail_lines()),
+            ["3 unpublished line comments"]
+        );
         assert_eq!(set.confirm_lines(), ["3 line comments in 2 files"]);
+    }
+
+    fn text_of(lines: &[Line<'static>]) -> Vec<String> {
+        lines.iter().map(ToString::to_string).collect()
+    }
+
+    #[test]
+    fn the_banner_counts_the_comments_when_the_pr_changed_with_singular_and_plural() {
+        let set = UnpublishedSet::new();
+        set.seen_head(&sha('b'));
+        assert_eq!(set.banner(), None, "empty set");
+        set.put(key("a.rs", Side::Right, 1), body("one"), &sha('a'))
+            .expect("put");
+        let banner = set.banner().expect("the PR changed");
+        assert_eq!(
+            banner.to_string(),
+            "The PR changed since you wrote 1 line comment."
+        );
+        assert_eq!(banner.style.fg, Some(ratatui::style::Color::Yellow));
+        assert!(
+            banner
+                .style
+                .add_modifier
+                .contains(ratatui::style::Modifier::BOLD)
+        );
+        set.put(key("b.rs", Side::Left, 2), body("two"), &sha('a'))
+            .expect("put");
+        assert_eq!(
+            set.banner().map(|b| b.to_string()).as_deref(),
+            Some("The PR changed since you wrote 2 line comments.")
+        );
+        set.seen_head(&sha('a'));
+        assert_eq!(set.banner(), None, "same head again");
+    }
+
+    #[test]
+    fn detail_lines_end_with_the_banner_and_confirm_lines_name_the_commit_when_the_pr_changed() {
+        let set = UnpublishedSet::new();
+        set.put(key("a.rs", Side::Right, 1), body("one"), &sha('a'))
+            .expect("put");
+        set.seen_head(&sha('a'));
+        assert_eq!(text_of(&set.detail_lines()), ["1 unpublished line comment"]);
+        assert_eq!(set.confirm_lines(), ["1 line comment in 1 file"]);
+        set.seen_head(&sha('b'));
+        assert_eq!(
+            text_of(&set.detail_lines()),
+            [
+                "1 unpublished line comment",
+                "The PR changed since you wrote 1 line comment."
+            ]
+        );
+        assert_eq!(
+            set.confirm_lines(),
+            [
+                "1 line comment in 1 file",
+                "Written on aaaaaaa; the PR changed since."
+            ]
+        );
+    }
+
+    #[test]
+    fn stale_in_file_lists_the_comments_of_another_version_of_that_file_sorted_by_side_and_line() {
+        let set = UnpublishedSet::new();
+        let (a, b) = (sha('a'), sha('b'));
+        assert!(set.stale_in_file("a.rs", Some(&b)).is_empty(), "empty set");
+        set.put(key("a.rs", Side::Right, 9), body("r9"), &a)
+            .expect("put");
+        set.put(key("a.rs", Side::Left, 20), body("l20\nsecond line"), &a)
+            .expect("put");
+        set.put(key("a.rs", Side::Right, 2), body("r2"), &a)
+            .expect("put");
+        set.put(key("b.rs", Side::Right, 1), body("other file"), &a)
+            .expect("put");
+        let expected = [
+            "Written on aaaaaaa, line 20 (removed line):",
+            "      l20",
+            "      second line",
+            "Written on aaaaaaa, line 2:",
+            "      r2",
+            "Written on aaaaaaa, line 9:",
+            "      r9",
+        ];
+        assert_eq!(text_of(&set.stale_in_file("a.rs", Some(&b))), expected);
+        assert_eq!(
+            text_of(&set.stale_in_file("a.rs", None)),
+            expected,
+            "head unknown: not placeable"
+        );
+        assert!(
+            set.stale_in_file("a.rs", Some(&a)).is_empty(),
+            "same version"
+        );
+        assert!(
+            set.stale_in_file("c.rs", Some(&b)).is_empty(),
+            "no comment there"
+        );
+        let header = &set.stale_in_file("b.rs", Some(&b))[0];
+        assert_eq!(header.style.fg, Some(ratatui::style::Color::Yellow));
+        assert!(
+            header
+                .style
+                .add_modifier
+                .contains(ratatui::style::Modifier::DIM)
+        );
+    }
+
+    #[test]
+    fn stale_in_file_cleans_each_text_line() {
+        let set = UnpublishedSet::new();
+        set.put(
+            key("a.rs", Side::Right, 1),
+            body("evil \u{202e}gnp.exe\n\ttabbed"),
+            &sha('a'),
+        )
+        .expect("put");
+        let rows = text_of(&set.stale_in_file("a.rs", Some(&sha('b'))));
+        assert_eq!(rows[1], "      evil \u{fffd}gnp.exe");
+        assert_eq!(rows[2], "          tabbed");
     }
 
     #[test]

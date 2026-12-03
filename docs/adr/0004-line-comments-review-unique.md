@@ -953,6 +953,12 @@ dédoublonner à la fusion de T7. Les aides de test copiées de `tests/line_comm
 deuxième `y` publié). Le test du réseau coupé ne peut pas compter les requêtes (le client vise l'ancienne adresse).
 Après T8 : `discard_question` (`render.rs`) reprend `plural` d'`unpublished.rs`, rendu `pub(crate)`.
 
+**Note de #22 (2026-12-03, T8, session principale)** : `plural` est `pub(crate)` et repris par `discard_question`
+(fait avec T8). `Pull::push` du faux ne change pas `updated_at` (le vrai GitHub le change ; rien ne le lit en 0.2).
+Les rangées Stale : en-tête jaune et atténué (§ 5), texte jaune. Les tests de T8 partent d'un head `1111111…` pour
+que la forme courte se distingue. Méthode : rouge non vu avant le code pour `unpublished.rs` et
+`tests/pr_changed.rs`, compensé par des mutations (`dev`, puis `qa` sur OVH) ; noté pour la rétro.
+
 ## Risques
 
 | Risque | Déclencheur | Détection | Parade | Retour arrière |

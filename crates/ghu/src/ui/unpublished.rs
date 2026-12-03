@@ -227,18 +227,6 @@ impl UnpublishedSet {
         self.0.borrow().comments.is_empty()
     }
 
-    /// Number of distinct paths.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "ADR 0004 § 5: no screen reads it alone yet (confirm_lines counts the files itself)"
-        )
-    )]
-    pub(crate) fn files(&self) -> usize {
-        self.0.borrow().files()
-    }
-
     /// Comments on `path` (any side).
     pub(crate) fn count_in(&self, path: &str) -> usize {
         self.0
@@ -432,7 +420,10 @@ mod tests {
     #[test]
     fn a_new_set_is_empty_without_commit_and_says_nothing() {
         let set = UnpublishedSet::new();
-        assert_eq!((set.len(), set.files(), set.is_empty()), (0, 0, true));
+        assert_eq!(
+            (set.len(), set.0.borrow().files(), set.is_empty()),
+            (0, 0, true)
+        );
         assert_eq!(set.commit(), None);
         assert_eq!(set.version(), 0);
         assert_eq!(set.changed(), None);
@@ -453,7 +444,10 @@ mod tests {
         // The same line number on the other side is another key.
         set.put(key("a.rs", Side::Left, 3), body("left"), &sha('a'))
             .expect("put");
-        assert_eq!((set.len(), set.files(), set.count_in("a.rs")), (2, 1, 2));
+        assert_eq!(
+            (set.len(), set.0.borrow().files(), set.count_in("a.rs")),
+            (2, 1, 2)
+        );
         assert_eq!(set.text(&key("a.rs", Side::Right, 4)), None);
     }
 

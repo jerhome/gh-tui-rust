@@ -15,7 +15,7 @@ const WRONG: &str = "wrong-token";
 fn version_prints_the_version_and_exits_0() {
     let (result, out, err) = launch(&["--version"], &TestEnv::default());
     assert!(matches!(result, Launch::Exit(0)), "{result:?}");
-    assert_eq!(out.trim(), "ghu 0.1.0");
+    assert_eq!(out.trim(), concat!("ghu ", env!("CARGO_PKG_VERSION")));
     assert_eq!(err, "");
 }
 

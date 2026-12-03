@@ -4,7 +4,7 @@
 diff, and lets you publish a Comment or a Review (Approve / Request changes) on it, with Line comments (comments on
 a line of the diff). Nothing is published without a confirmation screen.
 
-Repository: `jerhome/gh-tui-rust` (this repo). Licence: MIT. Version 0.1.
+Repository: `jerhome/gh-tui-rust` (this repo). Licence: MIT. Version 0.2.
 
 ## Install
 
@@ -23,19 +23,19 @@ Linux / WSL:
 
 ```bash
 sha256sum --ignore-missing --check SHA256SUMS   # the line of your archive must say: OK
-tar -xzf ghu-0.1.0-x86_64-unknown-linux-gnu.tar.gz
-install -m 755 ghu-0.1.0-x86_64-unknown-linux-gnu/ghu ~/.local/bin/ghu   # any folder on your PATH
+tar -xzf ghu-0.2.0-x86_64-unknown-linux-gnu.tar.gz
+install -m 755 ghu-0.2.0-x86_64-unknown-linux-gnu/ghu ~/.local/bin/ghu   # any folder on your PATH
 ghu --version
 ```
 
 Windows (PowerShell):
 
 ```powershell
-$archive = 'ghu-0.1.0-x86_64-pc-windows-msvc.zip'
+$archive = 'ghu-0.2.0-x86_64-pc-windows-msvc.zip'
 (Get-FileHash $archive -Algorithm SHA256).Hash.ToLower()   # compare with its line in SHA256SUMS
 Select-String -Path SHA256SUMS -Pattern $archive
 Expand-Archive $archive -DestinationPath .
-.\ghu-0.1.0-x86_64-pc-windows-msvc\ghu.exe --version
+.\ghu-0.2.0-x86_64-pc-windows-msvc\ghu.exe --version
 ```
 
 Then copy `ghu.exe` to a folder on your `Path`. Run it in Windows Terminal (or any console that supports

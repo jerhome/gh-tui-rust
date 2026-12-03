@@ -5,16 +5,13 @@ mod support;
 
 use std::time::Duration;
 
-use gh_fake::{Failure, FailureResponse, FakeGitHub, Method, Pull, PullFile};
+use gh_fake::{FailureResponse, FakeGitHub, Pull, PullFile};
 use ghu::KeyCode;
+use support::line_comments::{A_PATCH, REVIEWS, fail_once, keep_line_comment, submit_review};
 use support::{Harness, notes_state};
 
-const REVIEWS: &str = "/repos/alice/notes/pulls/1/reviews";
 const ONE: &str = "Discard 1 unpublished line comment? y / n";
 const TWO: &str = "Discard 2 unpublished line comments? y / n";
-
-/// `a.rs`: context (1/1), removed (left 2), added (right 2), context (3/3).
-const A_PATCH: &str = "@@ -1,3 +1,3 @@\n context\n-removed\n+added\n tail";
 
 fn pull() -> Pull {
     let mut pull = Pull::new("alice", "notes", 1, "One file", "bob");
@@ -30,20 +27,10 @@ async fn diff() -> Harness {
     app
 }
 
-/// On the Diff: cursor to `line`, `c`, types `text`, `Ctrl-S`.
-async fn keep(app: &mut Harness, line: &str, text: &str) {
-    app.cursor_to(line);
-    app.press(KeyCode::Char('c'));
-    app.wait_for("Ctrl-S keep").await;
-    app.type_text(text);
-    app.ctrl('s');
-    app.wait_for("Line comment saved, not published yet.").await;
-}
-
 /// The detail of PR #1 holding one Unpublished line comment.
 async fn detail_with_one() -> Harness {
     let mut app = diff().await;
-    keep(&mut app, "+added", "remark").await;
+    keep_line_comment(&mut app, "+added", "remark").await;
     app.press(KeyCode::Esc);
     app.wait_for("1 unpublished line comment").await;
     app
@@ -52,8 +39,8 @@ async fn detail_with_one() -> Harness {
 /// The detail holding two Unpublished line comments.
 async fn detail_with_two() -> Harness {
     let mut app = diff().await;
-    keep(&mut app, "-removed", "first").await;
-    keep(&mut app, "+added", "second").await;
+    keep_line_comment(&mut app, "-removed", "first").await;
+    keep_line_comment(&mut app, "+added", "second").await;
     app.press(KeyCode::Esc);
     app.wait_for("2 unpublished line comments").await;
     app
@@ -61,26 +48,6 @@ async fn detail_with_two() -> Harness {
 
 fn on_detail(screen: &str) -> bool {
     screen.contains("Description") && screen.contains("unpublished line comment")
-}
-
-/// Submits a Review without Verdict from the detail and waits for its confirmation.
-async fn submit(app: &mut Harness) {
-    app.press(KeyCode::Char('s'));
-    app.wait_for("Review: no verdict").await;
-    app.type_text("Overall");
-    app.ctrl('s');
-    app.wait_for("Publish this Review on alice/notes #1?").await;
-}
-
-fn fail_once(app: &Harness, response: FailureResponse) {
-    app.fake.with_state(|s| {
-        s.failures.push(Failure {
-            method: Method::Post,
-            path: REVIEWS.into(),
-            response,
-            remaining: Some(1),
-        });
-    });
 }
 
 #[tokio::test]
@@ -228,7 +195,7 @@ async fn no_question_without_a_line_comment() {
 #[tokio::test]
 async fn the_diff_back_to_the_detail_does_not_ask() {
     let mut app = diff().await;
-    keep(&mut app, "+added", "remark").await;
+    keep_line_comment(&mut app, "+added", "remark").await;
     app.press(KeyCode::Esc);
     app.wait_for("1 unpublished line comment").await;
     assert!(!app.footer().contains("Discard"), "{}", app.footer());
@@ -255,7 +222,7 @@ async fn a_422_keeps_the_line_comment_and_the_text_with_one_request_per_y() {
             message: "Validation Failed".into(),
         },
     );
-    submit(&mut app).await;
+    submit_review(&mut app, "Overall").await;
     app.press(KeyCode::Char('y'));
     app.wait_for("GitHub refused the review (422).").await;
     app.settle().await;
@@ -276,7 +243,7 @@ async fn a_500_keeps_the_line_comment_and_the_text_with_one_request_per_y() {
     // The fake has no 502 answer: every 5xx goes through the same rule.
     let mut app = detail_with_one().await;
     fail_once(&app, FailureResponse::ServerError);
-    submit(&mut app).await;
+    submit_review(&mut app, "Overall").await;
     app.press(KeyCode::Char('y'));
     app.wait_for("It may have been published anyway").await;
     app.settle().await;
@@ -293,7 +260,7 @@ async fn a_lost_network_keeps_the_line_comment_and_the_text() {
     // request, so "one request per y" cannot be counted on it (it would read 0 whatever ghu did). The count of the
     // 422 and 500 tests covers that rule; here the proof is that the text and the line comment are kept.
     let mut app = detail_with_one().await;
-    submit(&mut app).await;
+    submit_review(&mut app, "Overall").await;
     let old = {
         let placeholder = FakeGitHub::start(notes_state(Vec::new())).await.unwrap();
         std::mem::replace(&mut app.fake, placeholder)
@@ -349,7 +316,7 @@ async fn a_failed_review_with_a_verdict_comes_back_with_it_and_the_next_y_sends_
 #[tokio::test]
 async fn a_published_review_leaves_nothing_to_discard() {
     let mut app = detail_with_one().await;
-    submit(&mut app).await;
+    submit_review(&mut app, "Overall").await;
     app.press(KeyCode::Char('y'));
     app.wait_for("Review published: 1 line comment.").await;
     app.settle().await;

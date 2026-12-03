@@ -6,24 +6,16 @@ mod support;
 
 use gh_fake::{Pull, PullFile};
 use ghu::KeyCode;
+use support::line_comments::{
+    A_PATCH, B_PATCH, NEW_HEAD, REVIEWS, keep_line_comment, old_head, submit_review,
+};
 use support::{Harness, notes_state};
-
-const REVIEWS: &str = "/repos/alice/notes/pulls/1/reviews";
-const A_PATCH: &str = "@@ -1,3 +1,3 @@\n context\n-removed\n+added\n tail";
-const B_PATCH: &str = "@@ -10,2 +10,3 @@\n keep\n+new line\n end";
-/// The new commit of the pushes (short form `2222222`).
-const NEW_HEAD: &str = "2222222222222222222222222222222222222222";
 
 fn files() -> Vec<PullFile> {
     vec![
         PullFile::modified("a.rs", A_PATCH),
         PullFile::modified("b.rs", B_PATCH),
     ]
-}
-
-/// The head of PR #1 at the start (short form `1111111`).
-fn old_head() -> String {
-    "1".repeat(40)
 }
 
 /// The Diff of PR #1 open on `a.rs`.
@@ -35,25 +27,6 @@ async fn diff_of_pr() -> Harness {
     app.open_first_detail().await;
     app.open_diff_at("+added").await;
     app
-}
-
-/// On the Diff: cursor to `line`, `c`, types `text`, `Ctrl-S`; waits for the notice of a kept comment.
-async fn keep_line_comment(app: &mut Harness, line: &str, text: &str) {
-    app.cursor_to(line);
-    app.press(KeyCode::Char('c'));
-    app.wait_for("Ctrl-S keep").await;
-    app.type_text(text);
-    app.ctrl('s');
-    app.wait_for("Line comment saved, not published yet.").await;
-}
-
-/// `s`, types `text`, `Ctrl-S`: the confirmation of the Review without Verdict.
-async fn submit_review(app: &mut Harness, text: &str) {
-    app.press(KeyCode::Char('s'));
-    app.wait_for("Review: no verdict").await;
-    app.type_text(text);
-    app.ctrl('s');
-    app.wait_for("Publish this Review on alice/notes #1?").await;
 }
 
 /// A new commit on the branch (same files), as seen by the next load.

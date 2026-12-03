@@ -4,31 +4,10 @@
 
 mod support;
 
-use gh_fake::{Failure, FailureResponse, Method, Pull, PullFile, PullState};
+use gh_fake::{Failure, FailureResponse, Method, Pull, PullState};
 use ghu::KeyCode;
+use support::line_comments::{REVIEWS, head, keep_line_comment, pull_by, submit_review};
 use support::{Harness, notes_state};
-
-const REVIEWS: &str = "/repos/alice/notes/pulls/1/reviews";
-
-/// `a.rs`: context (1/1), removed (left 2), added (right 2), context (3/3).
-const A_PATCH: &str = "@@ -1,3 +1,3 @@\n context\n-removed\n+added\n tail";
-/// `b.rs`: context (10/10), added (right 11), context (11/12).
-const B_PATCH: &str = "@@ -10,2 +10,3 @@\n keep\n+new line\n end";
-
-/// PR #1 of `alice/notes` by `author`, changing `a.rs` and `b.rs`.
-fn pull_by(author: &str) -> Pull {
-    let mut pull = Pull::new("alice", "notes", 1, "Two files", author);
-    pull.files = vec![
-        PullFile::modified("a.rs", A_PATCH),
-        PullFile::modified("b.rs", B_PATCH),
-    ];
-    pull
-}
-
-/// The head of PR #1 in the fake (`Pull::new`: the number as 40 hex digits).
-fn head() -> String {
-    format!("{:040x}", 1)
-}
 
 /// The Diff of PR #1 open on `a.rs`.
 async fn diff_of(pull: Pull) -> Harness {
@@ -36,25 +15,6 @@ async fn diff_of(pull: Pull) -> Harness {
     app.open_first_detail().await;
     app.open_diff_at("+added").await;
     app
-}
-
-/// On the Diff: cursor to `line`, `c`, types `text`, `Ctrl-S`; waits for the notice of a kept comment.
-async fn keep_line_comment(app: &mut Harness, line: &str, text: &str) {
-    app.cursor_to(line);
-    app.press(KeyCode::Char('c'));
-    app.wait_for("Ctrl-S keep").await;
-    app.type_text(text);
-    app.ctrl('s');
-    app.wait_for("Line comment saved, not published yet.").await;
-}
-
-/// `s`, types `text`, `Ctrl-S`: the confirmation of the Review without Verdict.
-async fn submit_review(app: &mut Harness, text: &str) {
-    app.press(KeyCode::Char('s'));
-    app.wait_for("Review: no verdict").await;
-    app.type_text(text);
-    app.ctrl('s');
-    app.wait_for("Publish this Review on alice/notes #1?").await;
 }
 
 #[tokio::test]

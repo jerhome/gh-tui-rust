@@ -947,6 +947,12 @@ détail) et part avec la Review. Écart accepté (cas rare, rien n'est perdu) ; 
 dédoublonner à la fusion de T7. Les aides de test copiées de `tests/line_comment.rs` et `tests/review.rs` (patchs,
 `pull_by`, `keep_line_comment`, `fail_once`…) vont dans `tests/support/` après la vague 5 (session principale).
 
+**Note de #21 (2026-12-03, T7, session principale)** : le ticket parle d'un échec 502 ; le faux serveur n'a que 500
+(`ServerError`), traité comme tout 5xx (publication incertaine). Le doublon de la note de #20 est réglé : les
+échecs 500 et 422 avec Line comments sont testés dans `tests/discard.rs` seulement (texte et Verdict qui reviennent,
+deuxième `y` publié). Le test du réseau coupé ne peut pas compter les requêtes (le client vise l'ancienne adresse).
+Après T8 : `discard_question` (`render.rs`) reprend `plural` d'`unpublished.rs`, rendu `pub(crate)`.
+
 ## Risques
 
 | Risque | Déclencheur | Détection | Parade | Retour arrière |

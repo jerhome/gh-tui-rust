@@ -4,7 +4,7 @@
 
 mod support;
 
-use gh_fake::{Failure, FailureResponse, Method, Pull, PullFile};
+use gh_fake::{Pull, PullFile};
 use ghu::KeyCode;
 use support::{Harness, notes_state};
 
@@ -68,18 +68,6 @@ fn only_review(app: &Harness) -> gh_fake::RecordedRequest {
     let mut posts = app.posts_to(REVIEWS);
     assert_eq!(posts.len(), 1, "one request: {posts:?}");
     posts.remove(0)
-}
-
-/// Fails the next Review of the fake.
-fn fail_once(app: &Harness, response: FailureResponse) {
-    app.fake.with_state(|s| {
-        s.failures.push(Failure {
-            method: Method::Post,
-            path: REVIEWS.into(),
-            response,
-            remaining: Some(1),
-        });
-    });
 }
 
 #[tokio::test]
@@ -214,45 +202,6 @@ async fn without_line_comments_a_and_x_are_the_0_1_ones() {
                 .is_none_or(|c| c.as_array().is_some_and(Vec::is_empty)),
             "{body}"
         );
-    }
-}
-
-#[tokio::test]
-async fn a_failed_review_keeps_the_line_comments_and_the_next_y_sends_them_again() {
-    for (response, message) in [
-        (FailureResponse::ServerError, "Cannot publish the review"),
-        (
-            FailureResponse::Unprocessable {
-                message: "Validation Failed".into(),
-            },
-            "GitHub refused the review (422).",
-        ),
-    ] {
-        let mut app = detail_with("bob", 1).await;
-        fail_once(&app, response);
-        app.press(KeyCode::Char('x'));
-        app.wait_for("Review: Request changes").await;
-        app.type_text("Fix it");
-        app.ctrl('s');
-        app.wait_for("1 line comment in 1 file").await;
-        app.press(KeyCode::Char('y'));
-        app.wait_for(message).await;
-        assert_eq!(app.posts_to(REVIEWS).len(), 1, "never sent again by itself");
-        app.press(KeyCode::Esc);
-        app.wait_for("1 unpublished line comment").await;
-        app.settle().await;
-        // The text comes back with the same Verdict; the Line comment is still in the Review.
-        app.press(KeyCode::Char('x'));
-        app.wait_for("Fix it").await;
-        app.ctrl('s');
-        app.wait_for("1 line comment in 1 file").await;
-        app.press(KeyCode::Char('y'));
-        app.wait_for("Review published: Request changes, 1 line comment.")
-            .await;
-        let posts = app.posts_to(REVIEWS);
-        assert_eq!(posts.len(), 2, "one request per y");
-        let body = posts[1].body.clone().expect("a JSON body");
-        assert_eq!(body["comments"][0]["body"], "first remark", "{body}");
     }
 }
 

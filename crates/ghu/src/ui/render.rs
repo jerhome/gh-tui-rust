@@ -27,15 +27,18 @@ pub(crate) fn draw(frame: &mut Frame<'_>, app: &App) {
     frame.render_widget(Line::from(format!(" ghu · {}", top.title())).bold(), header);
     top.render(frame, body);
 
-    let line = match &app.shared.notice {
-        _ if app.confirm.is_some() => Line::from(format!(" {}", discard_question(app))).yellow(),
-        Some(Notice::Info(text)) => Line::from(format!(" {text}")),
-        Some(Notice::Error(text)) => Line::from(format!(" {text}")).red(),
-        None if app.shared.is_busy() => {
-            let spin = SPINNER[app.spinner % SPINNER.len()];
-            Line::from(format!(" {spin} Loading…   ? help · q quit"))
+    let line = if app.confirm.is_some() {
+        Line::from(format!(" {}", discard_question(app))).yellow()
+    } else {
+        match &app.shared.notice {
+            Some(Notice::Info(text)) => Line::from(format!(" {text}")),
+            Some(Notice::Error(text)) => Line::from(format!(" {text}")).red(),
+            None if app.shared.is_busy() => {
+                let spin = SPINNER[app.spinner % SPINNER.len()];
+                Line::from(format!(" {spin} Loading…   ? help · q quit"))
+            }
+            None => Line::from(" ? help · q quit"),
         }
-        None => Line::from(" ? help · q quit"),
     };
     frame.render_widget(line, footer);
 

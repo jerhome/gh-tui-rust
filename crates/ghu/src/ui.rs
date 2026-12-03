@@ -290,7 +290,8 @@ pub(crate) trait View {
     /// Called when the help opens over this screen (any key but `Esc` cancels a pending double `Esc`, ADR 0003).
     fn help_opened(&mut self) {}
 
-    /// Handles a key press. Not called for `Ctrl-C`, nor while the help is shown.
+    /// Handles a key press. Not called for `Ctrl-C`, nor while the help is shown, nor while a confirmation question
+    /// is pending (only `y`, `n` and `Esc` act then, in `App`).
     fn key(&mut self, key: KeyEvent, shared: &mut Shared) -> Flow;
 
     /// Inserts pasted text in the focused field; called only while [`View::editing`].
@@ -446,9 +447,11 @@ impl App {
             .as_ref()
     }
 
-    /// Key dispatch (ADR 0002): `Ctrl-C` quits from anywhere; any key clears the notice; while the help is shown
-    /// only `?`/`F1`, `Esc` (close) and `q` (quit, unless the screen has a text in progress) act; `F1` opens it from any screen; while the top screen is editing, it gets every key; otherwise
-    /// the top screen first, then the global table if it returned [`Flow::Ignored`].
+    /// Key dispatch (ADR 0002): `Ctrl-C` quits from anywhere; any key clears the notice; a pending confirmation
+    /// question (ADR 0004 § 6, T7) comes before the help and everything else: only `y`, `n` and `Esc` act then
+    /// ([`App::answer`]); while the help is shown only `?`/`F1`, `Esc` (close) and `q` (quit, unless the screen
+    /// has a text in progress) act; `F1` opens it from any screen; while the top screen is editing, it gets every
+    /// key; otherwise the top screen first, then the global table if it returned [`Flow::Ignored`].
     fn key(&mut self, key: KeyEvent) {
         if keys::is_ctrl_c(key) {
             self.finished = true;

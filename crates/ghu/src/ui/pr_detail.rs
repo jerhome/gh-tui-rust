@@ -5,10 +5,11 @@
 //! [`super::compose::ComposeScreen`] (`c`, `a`, `x`, only as [`actions`] allows).
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 
 use gh_client::{
-    Comment, Mergeable, PrNumber, PrState, PullDetail, RepoName, Review, ReviewState, Timestamp,
-    User, Verdict,
+    Comment, LineComment, Mergeable, PrNumber, PrState, PullDetail, RepoName, Review, ReviewState,
+    Timestamp, User, Verdict,
 };
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -34,6 +35,8 @@ pub(crate) struct PrPage {
     pub(crate) comments: Vec<Comment>,
     /// `Client::current_user`, to tell an Own PR.
     pub(crate) viewer: User,
+    /// `Client::line_comments`. Its failure alone does not fail the page: the conversation says so.
+    pub(crate) line_comments: Result<Vec<LineComment>, gh_client::Error>,
 }
 
 /// Actions of this screen.
@@ -164,17 +167,23 @@ impl PrDetailScreen {
         screen
     }
 
-    /// Requests the four parts of the page; the content already shown stays until the answer comes.
+    /// Requests the page: four parts of the 0.1 (all or nothing) and the published Line comments, whose failure
+    /// alone is shown in the conversation. The content already shown stays until the answer comes.
     fn load(&mut self, shared: &mut Shared) {
         let client = shared.client().clone();
         let repo = self.repo.clone();
         let number = self.number;
         self.pending = Some(shared.spawn(async move {
-            let page = tokio::try_join!(
-                client.pull(&repo, number),
-                client.reviews(&repo, number),
-                client.comments(&repo, number),
-                client.current_user(),
+            let (page, line_comments) = tokio::join!(
+                async {
+                    tokio::try_join!(
+                        client.pull(&repo, number),
+                        client.reviews(&repo, number),
+                        client.comments(&repo, number),
+                        client.current_user(),
+                    )
+                },
+                client.line_comments(&repo, number),
             );
             Outcome::PrPage(page.map(|(pull, reviews, comments, viewer)| {
                 Box::new(PrPage {
@@ -182,6 +191,7 @@ impl PrDetailScreen {
                     reviews,
                     comments,
                     viewer,
+                    line_comments,
                 })
             }))
         }));
@@ -427,13 +437,24 @@ fn actions_text(actions: Actions) -> &'static str {
     }
 }
 
-/// One item of the conversation: a Comment, or a Review that has a text.
+/// One item of the conversation: a Comment, or a Review that has a text or Line comments.
 struct Entry<'a> {
     at: Option<&'a Timestamp>,
     author: &'a str,
     /// `None` for a Comment.
     label: Option<&'static str>,
     text: &'a str,
+    /// Published Line comments of this Review; always 0 for a Comment.
+    line_comments: usize,
+}
+
+/// How many published Line comments each Review (by id) has; those without a Review are not counted.
+fn line_comment_counts(comments: &[LineComment]) -> HashMap<u64, usize> {
+    let mut counts = HashMap::new();
+    for review_id in comments.iter().filter_map(|comment| comment.review_id) {
+        *counts.entry(review_id).or_insert(0) += 1;
+    }
+    counts
 }
 
 /// `Conversation (<k>)` and its entries in chronological order (a Review without date last).
@@ -443,8 +464,20 @@ fn conversation(page: &PrPage) -> Vec<Line<'static>> {
         author: &comment.author,
         label: None,
         text: &comment.body,
+        line_comments: 0,
     });
+    // A failed route gives no counts: the Reviews are filtered by their text alone, as before Line comments.
+    let counts = page
+        .line_comments
+        .as_ref()
+        .map(|published| line_comment_counts(published))
+        .unwrap_or_default();
     let reviews = page.reviews.iter().filter_map(|review| {
+        let text = review.body.as_deref().unwrap_or_default();
+        let line_comments = counts.get(&review.id).copied().unwrap_or(0);
+        if text.is_empty() && line_comments == 0 {
+            return None;
+        }
         Some(Entry {
             at: review.submitted_at.as_ref(),
             author: &review.author,
@@ -454,7 +487,8 @@ fn conversation(page: &PrPage) -> Vec<Line<'static>> {
                 ReviewState::Commented => "review",
                 ReviewState::Dismissed => "dismissed",
             }),
-            text: review.body.as_deref()?,
+            text,
+            line_comments,
         })
     });
     let mut entries: Vec<Entry<'_>> = comments.chain(reviews).collect();
@@ -465,6 +499,10 @@ fn conversation(page: &PrPage) -> Vec<Line<'static>> {
             .then_with(|| a.at.cmp(&b.at))
     });
     let mut lines = vec![Line::from(format!("Conversation ({})", entries.len())).bold()];
+    if let Err(error) = &page.line_comments {
+        let message = error_message("load the line comments", error);
+        lines.push(Line::from(message).red());
+    }
     if entries.is_empty() {
         lines.push(Line::from("No comments."));
     }
@@ -478,6 +516,11 @@ fn conversation(page: &PrPage) -> Vec<Line<'static>> {
         }
         if let Some(label) = entry.label {
             header.push_str(&format!(" · {label}"));
+        }
+        match entry.line_comments {
+            0 => {}
+            1 => header.push_str(" · 1 line comment"),
+            count => header.push_str(&format!(" · {count} line comments")),
         }
         lines.push(Line::from(header).bold());
         lines.extend(markdown(entry.text, 2));
@@ -686,6 +729,57 @@ mod tests {
         let reviews = client.reviews(&name, number).await.expect("reviews");
         let viewer = client.current_user().await.expect("user");
         (detail, reviews, viewer)
+    }
+
+    /// A published Line comment of the fake, on `review` (None: without a Review).
+    fn fake_line_comment(
+        id: u64,
+        review: Option<u64>,
+        line: Option<u32>,
+    ) -> gh_fake::PullReviewComment {
+        gh_fake::PullReviewComment {
+            id,
+            review_id: review,
+            in_reply_to_id: None,
+            author: Some("carol".to_owned()),
+            body: "A remark.".to_owned(),
+            path: "README.md".to_owned(),
+            subject_type: gh_fake::SubjectType::Line,
+            side: gh_fake::Side::Right,
+            line,
+            original_line: Some(2),
+            commit_id: format!("{:040x}", 1),
+            original_commit_id: format!("{:040x}", 1),
+            created_at: "2026-03-01T10:00:00Z".to_owned(),
+        }
+    }
+
+    #[tokio::test]
+    async fn line_comment_counts_group_the_published_line_comments_by_review() {
+        let mut one = pull("bob", PullState::Open);
+        one.line_comments = vec![
+            fake_line_comment(1, Some(11), Some(2)),
+            fake_line_comment(2, Some(12), Some(1)),
+            fake_line_comment(3, Some(11), Some(3)),
+            // Outdated still belongs to its Review; one without a Review belongs to none.
+            fake_line_comment(4, Some(11), None),
+            fake_line_comment(5, None, Some(2)),
+        ];
+        // A File comment (no line) with a Review is counted too.
+        let mut file_comment = fake_line_comment(6, Some(12), None);
+        file_comment.subject_type = gh_fake::SubjectType::File;
+        one.line_comments.push(file_comment);
+        let (_fake, client) = fake_client(one, false).await;
+        let name = RepoName::new("alice", "notes").expect("repo name");
+        let number = PrNumber::new(1).expect("number");
+        let published = client
+            .line_comments(&name, number)
+            .await
+            .expect("line comments");
+        assert_eq!(published.len(), 6);
+        let expected: HashMap<u64, usize> = HashMap::from([(11, 3), (12, 2)]);
+        assert_eq!(line_comment_counts(&published), expected);
+        assert!(line_comment_counts(&[]).is_empty());
     }
 
     fn pull(author: &str, state: PullState) -> gh_fake::Pull {

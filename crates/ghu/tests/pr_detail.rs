@@ -6,8 +6,8 @@ mod support;
 use std::time::Duration;
 
 use gh_fake::{
-    Failure, FailureResponse, IssueComment, Method, Pull, PullFile, PullReview, PullState, Repo,
-    ReviewState, State, User,
+    Failure, FailureResponse, IssueComment, Method, Pull, PullFile, PullReview, PullReviewComment,
+    PullState, Repo, ReviewState, Side, State, SubjectType, User,
 };
 use ghu::KeyCode;
 use support::Harness;
@@ -581,6 +581,7 @@ async fn opening_a_pr_reads_it_and_never_publishes() {
         "/repos/alice/notes/pulls/1",
         "/repos/alice/notes/pulls/1/reviews",
         "/repos/alice/notes/issues/1/comments",
+        "/repos/alice/notes/pulls/1/comments",
         "/user",
     ] {
         assert!(
@@ -932,7 +933,7 @@ async fn the_demo_conversation_reads_in_order_with_reviews_that_have_text() {
     let mut app = open_detail(demo_notes(), 1).await;
     press_times(&mut app, KeyCode::Down, 200);
     let screen = app.screen();
-    assert!(screen.contains("Conversation (4)"), "{screen}");
+    assert!(screen.contains("Conversation (5)"), "{screen}");
     let rows: Vec<usize> = [
         "Thanks, good catch.",
         "Please also fix the title.",
@@ -949,4 +950,125 @@ async fn the_demo_conversation_reads_in_order_with_reviews_that_have_text() {
     );
     assert!(screen.contains("@erin · 2026-03-03 · review"), "{screen}");
     assert!(screen.contains("@carol · 2026-03-02"), "{screen}");
+}
+
+/// A published Line comment of `review` on README.md (the Review's own commit, as the demo does).
+fn line_comment(id: u64, review: u64, author: &str, body: &str) -> PullReviewComment {
+    PullReviewComment {
+        id,
+        review_id: Some(review),
+        in_reply_to_id: None,
+        author: Some(author.to_owned()),
+        body: body.to_owned(),
+        path: "README.md".to_owned(),
+        subject_type: SubjectType::Line,
+        side: Side::Right,
+        line: Some(2),
+        original_line: Some(2),
+        commit_id: format!("{:040x}", 1),
+        original_commit_id: format!("{:040x}", 1),
+        created_at: "2026-03-01T10:00:00Z".to_owned(),
+    }
+}
+
+#[tokio::test]
+async fn a_review_without_text_made_of_line_comments_shows_with_their_count() {
+    let mut app = open_detail(demo_notes(), 1).await;
+    press_times(&mut app, KeyCode::Down, 200);
+    let screen = app.screen();
+    // carol's Review has no text and two Line comments: it is in the conversation, without a body.
+    assert_eq!(
+        line_of(&screen, "line comments").trim_matches(|c| c == '│' || c == ' '),
+        "@carol · 2026-03-01 · Approve · 2 line comments",
+        "{screen}"
+    );
+    assert!(!screen.contains("Better."), "{screen}");
+}
+
+#[tokio::test]
+async fn a_review_with_text_shows_its_line_comment_count_singular_or_plural() {
+    let mut app = open_detail(demo_notes(), 1).await;
+    press_times(&mut app, KeyCode::Down, 200);
+    let screen = app.screen();
+    assert!(
+        screen.contains("@dave · 2026-03-02 · Request changes · 2 line comments"),
+        "{screen}"
+    );
+    assert!(
+        screen.contains("@erin · 2026-03-03 · review · 1 line comment"),
+        "{screen}"
+    );
+    assert!(!screen.contains("1 line comments"), "{screen}");
+    assert!(screen.contains("│  Please also fix the title."), "{screen}");
+}
+
+#[tokio::test]
+async fn a_review_with_neither_text_nor_line_comment_stays_hidden() {
+    let mut pull = pr(1, "One", "bob");
+    pull.reviews = vec![
+        review(
+            11,
+            "carol",
+            ReviewState::Approved,
+            "",
+            "2026-03-03T10:00:00Z",
+        ),
+        review(
+            12,
+            "erin",
+            ReviewState::Approved,
+            "",
+            "2026-03-04T10:00:00Z",
+        ),
+    ];
+    pull.line_comments = vec![line_comment(1, 11, "carol", "A remark.")];
+    let mut app = open_detail(state_with(vec![pull]), 1).await;
+    let screen = app.screen();
+    assert!(screen.contains("Conversation (1)"), "{screen}");
+    assert!(
+        screen.contains("@carol · 2026-03-03 · Approve · 1 line comment"),
+        "{screen}"
+    );
+    assert!(!screen.contains("@erin ·"), "{screen}");
+}
+
+#[tokio::test]
+async fn a_failure_of_the_line_comments_route_alone_leaves_the_detail_readable_with_a_message() {
+    let mut pull = pr(1, "One", "bob");
+    pull.reviews = vec![
+        review(
+            11,
+            "carol",
+            ReviewState::Approved,
+            "",
+            "2026-03-03T10:00:00Z",
+        ),
+        review(
+            12,
+            "dave",
+            ReviewState::Commented,
+            "A question",
+            "2026-03-04T10:00:00Z",
+        ),
+    ];
+    pull.line_comments = vec![line_comment(1, 11, "carol", "A remark.")];
+    let mut state = state_with(vec![pull]);
+    state.failures.push(failing(
+        "/repos/alice/notes/pulls/1/comments",
+        FailureResponse::ServerError,
+        None,
+    ));
+    let mut app = open_detail(state, 1).await;
+    let screen = app.screen();
+    assert!(!screen.contains("Cannot load the pull request"), "{screen}");
+    assert!(
+        screen.contains("Cannot load the line comments: GitHub answered with an error (HTTP 500)."),
+        "{screen}"
+    );
+    // Reviews are filtered as in 0.1: dave's text only, no count anywhere.
+    assert!(screen.contains("Conversation (1)"), "{screen}");
+    assert!(screen.contains("@dave · 2026-03-04 · review"), "{screen}");
+    assert!(!screen.contains("· 1 line comment"), "{screen}");
+    assert!(!screen.contains("@carol ·"), "{screen}");
+    assert!(row_of(&screen, "Conversation (1)") < row_of(&screen, "Cannot load the line comments"));
 }

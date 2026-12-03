@@ -793,7 +793,7 @@ async fn comments_of_the_same_line_come_in_id_order_and_only_for_their_file() {
 
 #[tokio::test]
 async fn a_failing_line_comments_request_is_said_and_the_patch_stays_readable() {
-    let mut state = state_with_comments(
+    let state = state_with_comments(
         vec![PullFile::modified("a.rs", CHANGES)],
         vec![line_comment(
             1,
@@ -804,12 +804,16 @@ async fn a_failing_line_comments_request_is_said_and_the_patch_stays_readable() 
             "after the retry",
         )],
     );
-    state.failures.push(failing(
-        "/repos/alice/notes/pulls/1/comments",
-        FailureResponse::NotFound,
-        Some(1),
-    ));
-    let mut app = open_diff(state).await;
+    // Injected once the detail is open (it reads the same route), just before the Diff asks for it.
+    let mut app = open_detail(state).await;
+    app.fake.with_state(|s| {
+        s.failures.push(failing(
+            "/repos/alice/notes/pulls/1/comments",
+            FailureResponse::NotFound,
+            Some(1),
+        ));
+    });
+    app.press(KeyCode::Char('d'));
     app.wait_for("Cannot load the line comments").await;
     app.settle().await;
     let screen = app.screen();

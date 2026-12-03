@@ -12,9 +12,11 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::num::NonZeroU32;
 
 use gh_client::{
-    Anchor, CommitSha, FileChange, FileStatus, LineComment, PrNumber, PullDetail, RepoName, User,
+    Anchor, CommitSha, FileChange, FileStatus, LineComment, PrNumber, PullDetail, RepoName, Side,
+    User,
 };
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -49,7 +51,8 @@ pub(crate) struct DiffPage {
 
 /// Columns of one `Left` / `Right` step.
 const HSTEP: usize = 8;
-/// Columns of the margin of a patch row: the mark of a published Line comment, then a spare column.
+/// Columns of the margin of a patch row: the mark of a published Line comment (`•`), then that of an
+/// Unpublished line comment (`■`).
 const MARGIN: usize = 2;
 /// Narrowest file list, in columns (borders included).
 const MIN_LIST: u16 = 24;
@@ -228,14 +231,23 @@ pub(crate) struct DiffScreen {
 enum Row {
     /// What is said about the Line comments of the file: a loading error (red) or the hidden ones.
     Notice { text: String, error: bool },
-    /// Line `index` of the patch; `marked` when a published Line comment sits under it.
-    Patch { index: usize, marked: bool },
+    /// Line `index` of the patch; `marked` when a published Line comment sits under it, `unpublished` when an
+    /// Unpublished line comment does.
+    Patch {
+        index: usize,
+        marked: bool,
+        unpublished: bool,
+    },
     /// `<author> · <date>` of a Line comment, indented and cleaned.
     CommentHead(String),
     /// A read-only row of an Unpublished line comment written on another version ([`UnpublishedSet::stale_in_file`]).
     Stale(Line<'static>),
     /// One line of the text of a Line comment, indented and cleaned.
     CommentLine(String),
+    /// `Not published yet`, the head of an Unpublished line comment (yellow).
+    UnpublishedHead,
+    /// One line of the text of an Unpublished line comment, indented and cleaned (yellow).
+    UnpublishedLine(String),
 }
 
 /// What a frame needs to know of a whole file: its rows, in order.
@@ -646,7 +658,10 @@ impl DiffScreen {
             .enumerate()
             .skip(offset)
             .take(rows)
-            .map(|(index, file)| list_line(file, index == selected, width))
+            .map(|(index, file)| {
+                let unpublished = self.unpublished.count_in(&file.path);
+                list_line(file, index == selected, unpublished, width)
+            })
             .collect();
         frame.render_widget(Paragraph::new(lines), inner);
     }
@@ -658,6 +673,7 @@ impl DiffScreen {
             file.patch.as_deref().unwrap_or(""),
             &comments,
             load_error,
+            self.unpublished.in_file(&file.path, self.head.as_ref()),
             self.unpublished
                 .stale_in_file(&file.path, self.head.as_ref()),
             width,
@@ -767,13 +783,15 @@ fn highlighted(mut line: Line<'static>, width: usize) -> Line<'static> {
 
 /// The rows of a file: its notices, the read-only rows of `stale` (Unpublished line comments of another version),
 /// then each line of `patch` followed by the published Line comments under it (`comments` are those of the file,
-/// in the order of the client). `load_error` is the message of a failed Line comments load. The notices are
-/// wrapped to `width` columns: one logical row, several rows on screen. `version` is left at 0 (set by the
-/// caller).
+/// in the order of the client) and by its Unpublished line comment (`unpublished`, from
+/// [`UnpublishedSet::in_file`]; one that holds no line of the patch is not drawn). `load_error` is the message of
+/// a failed Line comments load. The notices are wrapped to `width` columns: one logical row, several rows on
+/// screen. `version` is left at 0 (set by the caller).
 fn build_layout(
     patch: &str,
     comments: &[&LineComment],
     load_error: Option<&str>,
+    unpublished: Vec<(Side, NonZeroU32, String)>,
     stale: Vec<Line<'static>>,
     width: usize,
 ) -> FileRows {
@@ -799,6 +817,12 @@ fn build_layout(
     if let Some(text) = hidden_notice(outdated, whole_file) {
         push_notice(&mut rows, &text, false, width);
     }
+    let mut unpublished_at: HashMap<usize, String> = HashMap::new();
+    for (side, line, text) in unpublished {
+        if let Some(at) = numbered.iter().position(|at| at.holds(side, line)) {
+            unpublished_at.insert(at, text);
+        }
+    }
     rows.extend(stale.into_iter().map(Row::Stale));
     let mut longest = 0;
     let mut patch_lines = 0;
@@ -809,6 +833,7 @@ fn build_layout(
         rows.push(Row::Patch {
             index,
             marked: here.is_some(),
+            unpublished: unpublished_at.contains_key(&index),
         });
         for comment in here.into_iter().flatten() {
             rows.push(Row::CommentHead(format!(
@@ -816,12 +841,11 @@ fn build_layout(
                 clean(&comment.author),
                 comment.created_at.date()
             )));
-            rows.extend(
-                comment
-                    .body
-                    .lines()
-                    .map(|line| Row::CommentLine(format!("      {}", clean(line)))),
-            );
+            rows.extend(indented(&comment.body).map(Row::CommentLine));
+        }
+        if let Some(text) = unpublished_at.get(&index) {
+            rows.push(Row::UnpublishedHead);
+            rows.extend(indented(text).map(Row::UnpublishedLine));
         }
     }
     FileRows {
@@ -831,6 +855,11 @@ fn build_layout(
         width,
         version: 0,
     }
+}
+
+/// The lines of a comment text (as `str::lines()` cuts them), each cleaned and indented by 6 spaces.
+fn indented(text: &str) -> impl Iterator<Item = String> + '_ {
+    text.lines().map(|line| format!("      {}", clean(line)))
 }
 
 /// The rows of a notice: `text` cleaned and wrapped to `width` columns, one row per line.
@@ -895,8 +924,16 @@ fn hidden_notice(outdated: usize, whole_file: usize) -> Option<String> {
 /// column `hscroll`. The other rows do not scroll sideways; they are cut to `width` with `…`.
 fn row_line(row: &Row, raw: &str, hscroll: usize, width: usize) -> Line<'static> {
     match row {
-        Row::Patch { marked, .. } => {
-            let margin = if *marked { "• " } else { "  " };
+        Row::Patch {
+            marked,
+            unpublished,
+            ..
+        } => {
+            let margin = format!(
+                "{}{}",
+                if *marked { '•' } else { ' ' },
+                if *unpublished { '■' } else { ' ' }
+            );
             Line::from(vec![
                 Span::raw(margin),
                 Span::styled(
@@ -918,8 +955,44 @@ fn row_line(row: &Row, raw: &str, hscroll: usize, width: usize) -> Line<'static>
             Style::new().add_modifier(Modifier::BOLD | Modifier::DIM),
         )),
         Row::CommentLine(text) => Line::from(truncate_cols(text, width)),
-        Row::Stale(line) => line.clone(),
+        Row::Stale(line) => truncate_line(line, width),
+        Row::UnpublishedHead => Line::from(Span::styled(
+            truncate_cols("    Not published yet", width),
+            Style::new().fg(Color::Yellow),
+        )),
+        Row::UnpublishedLine(text) => Line::from(Span::styled(
+            truncate_cols(text, width),
+            Style::new().fg(Color::Yellow),
+        )),
     }
+}
+
+/// `line` cut to `width` columns with `…` (in the style of its last kept span) when it is wider.
+fn truncate_line(line: &Line<'static>, width: usize) -> Line<'static> {
+    if line.width() <= width {
+        return line.clone();
+    }
+    let mut room = width.saturating_sub(1);
+    let mut spans = Vec::new();
+    let mut style = Style::new();
+    for span in &line.spans {
+        style = span.style;
+        let mut kept = String::new();
+        for (cluster, cols) in clusters(&span.content) {
+            if cols > room {
+                room = 0;
+                break;
+            }
+            kept.push_str(cluster);
+            room -= cols;
+        }
+        spans.push(Span::styled(kept, span.style));
+        if room == 0 {
+            break;
+        }
+    }
+    spans.push(Span::styled("…", style));
+    Line::from(spans)
 }
 
 /// The status letter of a file in the list.
@@ -934,11 +1007,17 @@ fn status_letter(status: FileStatus) -> char {
     }
 }
 
-/// One row of the file list: `> M +2 -1 path`, the path cut with `…` to fit `width` columns.
-fn list_line(file: &FileChange, selected: bool, width: usize) -> Line<'static> {
+/// One row of the file list: `> M +2 -1 path`, or `> M +2 -1 ■3 path` with `unpublished` = 3 Unpublished line
+/// comments; the path cut with `…` to fit `width` columns.
+fn list_line(file: &FileChange, selected: bool, unpublished: usize, width: usize) -> Line<'static> {
     let mark = if selected { '>' } else { ' ' };
+    let count = if unpublished > 0 {
+        format!("■{unpublished} ")
+    } else {
+        String::new()
+    };
     let prefix = format!(
-        "{mark} {} +{} -{} ",
+        "{mark} {} +{} -{} {count}",
         status_letter(file.status),
         file.additions,
         file.deletions
@@ -1438,5 +1517,46 @@ mod tests {
         );
         draw(&loading, 0, 0);
         draw(&loading, 30, 5);
+    }
+
+    #[test]
+    fn the_rows_of_an_unpublished_line_comment_are_yellow_and_cut_to_the_width() {
+        let head = row_line(&Row::UnpublishedHead, "", 0, 40);
+        assert_eq!(head.to_string(), "    Not published yet");
+        assert_eq!(head.spans[0].style.fg, Some(Color::Yellow));
+        let text = row_line(&Row::UnpublishedLine("      note".to_owned()), "", 0, 40);
+        assert_eq!(text.spans[0].style.fg, Some(Color::Yellow));
+        let cut = row_line(&Row::UnpublishedHead, "", 0, 8);
+        assert_eq!(cut.to_string(), "    Not…");
+    }
+
+    #[test]
+    fn the_margin_tells_published_from_unpublished_marks() {
+        let margin = |marked, unpublished| {
+            let row = Row::Patch {
+                index: 0,
+                marked,
+                unpublished,
+            };
+            row_line(&row, "+x", 0, 40).spans[0].content.to_string()
+        };
+        assert_eq!(margin(true, false), "• ");
+        assert_eq!(margin(false, true), " ■");
+        assert_eq!(margin(true, true), "•■");
+        assert_eq!(margin(false, false), "  ");
+    }
+
+    #[test]
+    fn a_stale_row_is_cut_with_an_ellipsis_keeping_its_style() {
+        let line = Line::from(vec![
+            Span::styled("Written on ", Style::new().fg(Color::Yellow)),
+            Span::styled("abcdef, line 3:", Style::new().add_modifier(Modifier::DIM)),
+        ]);
+        assert_eq!(row_line(&Row::Stale(line.clone()), "", 0, 40), line);
+        let cut = row_line(&Row::Stale(line), "", 0, 15);
+        assert_eq!(cut.to_string(), "Written on abc…");
+        assert_eq!(cut.spans[0].style.fg, Some(Color::Yellow));
+        assert!(cut.spans[1].style.add_modifier.contains(Modifier::DIM));
+        assert_eq!(cut.width(), 15);
     }
 }

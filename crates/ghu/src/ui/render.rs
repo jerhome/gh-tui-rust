@@ -13,7 +13,7 @@ use super::{App, Notice};
 const SPINNER: [&str; 4] = ["|", "/", "-", "\\"];
 
 /// Draws the whole screen: header ` ghu · <title of the top screen>`, the top screen's body, then the footer: the
-/// notice if any (red for an error), else `<spinner> Loading…` while busy, followed by `? help · q quit`.
+/// question of a pending exit (T7), else the notice if any (red for an error), else `<spinner> Loading…` while busy, followed by `? help · q quit`.
 pub(crate) fn draw(frame: &mut Frame<'_>, app: &App) {
     let [header, body, footer] = Layout::vertical([
         Constraint::Length(1),
@@ -27,6 +27,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, app: &App) {
     top.render(frame, body);
 
     let line = match &app.shared.notice {
+        _ if app.confirm.is_some() => Line::from(format!(" {}", discard_question(app))).yellow(),
         Some(Notice::Info(text)) => Line::from(format!(" {text}")),
         Some(Notice::Error(text)) => Line::from(format!(" {text}")).red(),
         None if app.shared.is_busy() => {
@@ -42,6 +43,18 @@ pub(crate) fn draw(frame: &mut Frame<'_>, app: &App) {
         rows.extend(help_rows(&GLOBAL));
         draw_help(frame, body, &rows);
     }
+}
+
+/// The question of ADR 0004 § 6 (T7): `Discard 1 unpublished line comment? y / n`, `Discard <n> unpublished line
+/// comments? y / n`. The count is read live, from what the confirmed exit would drop.
+fn discard_question(app: &App) -> String {
+    let count = app.confirm.map_or(0, |exit| app.at_risk(exit));
+    let noun = if count == 1 {
+        "line comment"
+    } else {
+        "line comments"
+    };
+    format!("Discard {count} unpublished {noun}? y / n")
 }
 
 /// The key help, centred over `area`.

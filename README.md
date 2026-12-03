@@ -165,7 +165,7 @@ Examples: `export VISUAL=nano` (Linux / WSL), `$env:VISUAL = 'code.cmd --wait'` 
 - A kept Line comment whose line is no longer in the patch is not drawn, but it is still counted and still sent.
 - Pending reviews (started on the website) are ignored; one of yours on a PR makes GitHub refuse a new Review
   (422, explained on screen).
-- No checks (CI), no commit list, no "my PRs" screen, no reply to discussion threads; no periodic refresh (`r`,
+- No checks (CI), no commit list, no "my PRs" screen; no periodic refresh (`r`,
   and automatic after a publication).
 - Text width: wide and combined characters (emoji ZWJ sequences, zero-width marks) are measured heuristically;
   the cursor may be off by a column on such text.

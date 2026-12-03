@@ -1001,21 +1001,13 @@ mod tests {
     }
 
     #[test]
-    fn the_table_binds_no_key_twice_and_its_help_fits_with_the_global_rows() {
+    fn the_table_binds_no_key_twice() {
         assert!(!keys::binds_a_key_twice(&TABLE));
-        let mut rows = keys::help_rows(&TABLE);
-        rows.extend(keys::help_rows(&keys::GLOBAL));
-        for row in rows {
-            assert!(keys::help_row_fits(&row), "{row:?}");
-        }
     }
 
     #[test]
     fn every_help_row_fits_the_help_box() {
-        for row in keys::help_rows(&TABLE) {
-            assert!(row.label.chars().count() <= 8, "{row:?}");
-            assert!(row.what.chars().count() <= 26, "{row:?}");
-        }
+        keys::assert_help_fits_with_global(&TABLE);
     }
 
     fn texts(rows: &[Line<'_>]) -> Vec<String> {

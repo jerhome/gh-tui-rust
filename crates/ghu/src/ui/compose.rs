@@ -856,7 +856,7 @@ mod tests {
                 let rows = compose.help();
                 assert_eq!(rows.len(), if phase == Phase::Writing { 3 } else { 2 });
                 for row in rows {
-                    assert!(row.label.chars().count() <= 8 && row.what.chars().count() <= 26);
+                    assert!(keys::help_row_fits(&row), "{row:?}");
                 }
             }
         }
@@ -1251,13 +1251,9 @@ mod tests {
             (plain[0].label, plain[0].what),
             ("Ctrl-S", "Review, then publish")
         );
-        for table in [line, plain, keys::help_rows(&CONFIRM)] {
-            let mut rows = table;
-            rows.extend(keys::help_rows(&keys::GLOBAL));
-            for row in rows {
-                assert!(keys::help_row_fits(&row), "{row:?}");
-            }
-        }
+        keys::assert_help_fits_with_global(&WRITING_LINE);
+        keys::assert_help_fits_with_global(&WRITING);
+        keys::assert_help_fits_with_global(&CONFIRM);
     }
 
     #[test]
@@ -1271,7 +1267,7 @@ mod tests {
             ("Ctrl-S", "Keep, publish later")
         );
         for row in rows {
-            assert!(row.label.chars().count() <= 8 && row.what.chars().count() <= 26);
+            assert!(keys::help_row_fits(&row), "{row:?}");
         }
         let mut shared = test_shared();
         compose.paste("kept", &mut shared);

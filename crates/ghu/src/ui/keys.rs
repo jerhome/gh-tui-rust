@@ -6,12 +6,18 @@
 
 use crate::{KeyCode, KeyEvent, KeyModifiers};
 
+/// Width of the help box in columns, border included (drawn by `render.rs`).
+pub(crate) const HELP_WIDTH: u16 = 36;
+/// Columns of the key label in a help row.
+pub(crate) const HELP_LABEL_WIDTH: usize = 8;
+
 /// One row of the `?` help.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct HelpRow {
-    /// Key label, for example `Enter` or `Ctrl-C` (at most 8 characters).
+    /// Key label, for example `Enter` or `Ctrl-C` (at most [`HELP_LABEL_WIDTH`] characters).
     pub(crate) label: &'static str,
-    /// What it does, in English, at most 26 characters (the help box is 36 columns wide).
+    /// What it does, in English, at most 25 characters: the box is [`HELP_WIDTH`] columns wide, minus 2 for the
+    /// border, minus a space and the label column (see `help_row_fits`).
     pub(crate) what: &'static str,
 }
 
@@ -66,11 +72,20 @@ pub(crate) fn binds_a_key_twice<A>(table: &[Binding<A>]) -> bool {
         .any(|(at, key)| all[..at].contains(key))
 }
 
-/// `true` if the row fits the help box as `render.rs` draws it: 36 columns, 2 for the border, then a space, the
-/// label padded to 8 columns and the text (so the text has 25 columns, not the 26 of the rule written in ADR 0004).
+/// `true` if the row fits the help box as `render.rs` draws it: [`HELP_WIDTH`] columns, 2 for the border, then a
+/// space, the label padded to [`HELP_LABEL_WIDTH`] columns and the text (so the text has 25 columns).
 #[cfg(test)]
 pub(crate) fn help_row_fits(row: &HelpRow) -> bool {
-    row.label.chars().count() <= 8 && 1 + 8 + row.what.chars().count() <= 36 - 2
+    row.label.chars().count() <= HELP_LABEL_WIDTH
+        && 1 + HELP_LABEL_WIDTH + row.what.chars().count() <= usize::from(HELP_WIDTH) - 2
+}
+
+/// Asserts that every help row of `table`, then of the global table (drawn under it), fits the help box.
+#[cfg(test)]
+pub(crate) fn assert_help_fits_with_global<A>(table: &[Binding<A>]) {
+    for row in help_rows(table).into_iter().chain(help_rows(&GLOBAL)) {
+        assert!(help_row_fits(&row), "{row:?}");
+    }
 }
 
 /// Global actions.
@@ -206,9 +221,7 @@ mod tests {
             "abcdefghijklmnopqrstuvwxyz"
         )));
         assert!(!help_row_fits(&row("123456789", "a")));
-        for row in help_rows(&GLOBAL) {
-            assert!(help_row_fits(&row), "{row:?}");
-        }
+        assert_help_fits_with_global::<Global>(&[]);
     }
 
     #[test]

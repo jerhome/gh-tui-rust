@@ -6,7 +6,7 @@ use ratatui::style::Stylize;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph};
 
-use super::keys::{GLOBAL, HelpRow, help_rows};
+use super::keys::{GLOBAL, HELP_LABEL_WIDTH, HELP_WIDTH, HelpRow, help_rows};
 use super::unpublished::plural;
 use super::{App, Notice};
 
@@ -68,7 +68,7 @@ fn draw_help(frame: &mut Frame<'_>, area: Rect, rows: &[HelpRow]) {
         .iter()
         .map(|row| {
             Line::from(vec![
-                Span::raw(format!(" {:<8}", row.label)).bold(),
+                Span::raw(format!(" {:<width$}", row.label, width = HELP_LABEL_WIDTH)).bold(),
                 Span::raw(row.what),
             ])
         })
@@ -79,7 +79,7 @@ fn draw_help(frame: &mut Frame<'_>, area: Rect, rows: &[HelpRow]) {
     let [row] = Layout::vertical([Constraint::Length(height)])
         .flex(Flex::Center)
         .areas(area);
-    let [popup] = Layout::horizontal([Constraint::Length(36)])
+    let [popup] = Layout::horizontal([Constraint::Length(HELP_WIDTH)])
         .flex(Flex::Center)
         .areas(row);
     frame.render_widget(Clear, popup);

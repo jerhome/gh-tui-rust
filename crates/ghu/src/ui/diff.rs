@@ -1322,10 +1322,7 @@ mod tests {
     #[test]
     fn the_key_table_uses_no_reserved_key_and_its_help_fits() {
         assert!(!keys::uses_reserved_key(&TABLE));
-        for row in keys::help_rows(&TABLE) {
-            assert!(row.label.chars().count() <= 8, "{}", row.label);
-            assert!(row.what.chars().count() <= 26, "{}", row.what);
-        }
+        keys::assert_help_fits_with_global(&TABLE);
     }
 
     fn press(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
@@ -1366,13 +1363,8 @@ mod tests {
     }
 
     #[test]
-    fn the_key_table_binds_no_key_twice_and_its_help_fits_with_the_global_rows() {
+    fn the_key_table_binds_no_key_twice() {
         assert!(!keys::binds_a_key_twice(&TABLE));
-        let mut rows = keys::help_rows(&TABLE);
-        rows.extend(keys::help_rows(&keys::GLOBAL));
-        for row in rows {
-            assert!(keys::help_row_fits(&row), "{row:?}");
-        }
     }
 
     #[test]

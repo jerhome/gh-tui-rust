@@ -1,6 +1,6 @@
 # Point de reprise (versionné)
 
-Mis à jour le 2026-12-03 19:25.
+Mis à jour le 2026-12-03 19:40.
 
 ## État
 
@@ -19,6 +19,12 @@ Mis à jour le 2026-12-03 19:25.
   c Comment, confirmation, publication sur le faux).
 
 ## Prochaine action
+
+**2026-12-03 19:40 : #24 (T10) FERMÉ : les 10 tickets de la 0.2 sont fermés (spec #14).** Aide (curseur, `c`, `s`) testée,
+largeur d'aide 25 (ADR 0003 et 0004 amendées), README à jour, `docs/guide-essai-0.2.md` (10 vérifications, compte
+perso fixé par `GH_TOKEN`). Ménage : aides de test dans `tests/support/line_comments.rs`. **Ensuite (livraison 0.2)** :
+version 0.2.0 (Cargo.toml, README), retrait d'`UnpublishedSet::files`, notes de version, tag `v0.2.0-rc.1` (accord
+de l'utilisateur), fiche d'essai en artifact d'après le guide, essai réel par l'utilisateur, puis `v0.2.0`.
 
 **2026-12-03 19:25 : #22 (T8) FERMÉ, fusionné dans `main` : vague 5 finie.** Bandeau « The PR changed since you wrote… »
 sur le détail et le Diff, anciens Line comments relus en lecture seule, `s` publie sur l'ancien commit, `force_push`

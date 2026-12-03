@@ -1,6 +1,6 @@
 # Point de reprise (versionné)
 
-Mis à jour le 2026-12-03 18:23.
+Mis à jour le 2026-12-03 19:07.
 
 ## État
 
@@ -19,6 +19,11 @@ Mis à jour le 2026-12-03 18:23.
   c Comment, confirmation, publication sur le faux).
 
 ## Prochaine action
+
+**2026-12-03 19:07 : #19 (T5) FERMÉ, fusionné dans `main`.** Marque `■` (non publié) à côté de `•` (publié), texte jaune
+sous la ligne, `■<n>` dans la liste des fichiers ; `qa` OK, relectures Standards et Spec OK (mineurs corrigés,
+`Row::Stale` coupée avec `…` pour T8) ; note de #19 dans l'ADR 0004. En cours (vague 5) : #20 (T6, wt20),
+#21 (T7, wt21), #22 (T8, wt22), compilés sur OVH.
 
 **2026-12-03 18:23 : #18 (T4) FERMÉ, fusionné dans `main`.** Premier parcours complet : `c` dans le Diff → Unpublished
 line comment (`Ctrl-S`), `s` → Review sans Verdict avec `comments[]`, une seule requête. Fait en quatre lots

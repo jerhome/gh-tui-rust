@@ -6,12 +6,18 @@
 
 use crate::{KeyCode, KeyEvent, KeyModifiers};
 
+/// Width of the help box in columns, border included (drawn by `render.rs`).
+pub(crate) const HELP_WIDTH: u16 = 36;
+/// Columns of the key label in a help row.
+pub(crate) const HELP_LABEL_WIDTH: usize = 8;
+
 /// One row of the `?` help.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct HelpRow {
-    /// Key label, for example `Enter` or `Ctrl-C` (at most 8 characters).
+    /// Key label, for example `Enter` or `Ctrl-C` (at most [`HELP_LABEL_WIDTH`] characters).
     pub(crate) label: &'static str,
-    /// What it does, in English, at most 26 characters (the help box is 36 columns wide).
+    /// What it does, in English, at most 25 characters: the box is [`HELP_WIDTH`] columns wide, minus 2 for the
+    /// border, minus a space and the label column (see `help_row_fits`).
     pub(crate) what: &'static str,
 }
 
@@ -55,6 +61,31 @@ pub(crate) fn uses_reserved_key<A>(table: &[Binding<A>]) -> bool {
                 || (code == KeyCode::Char('c') && modifiers == KeyModifiers::CONTROL)
         })
     })
+}
+
+/// `true` if two rows of `table` bind the same key (the later one could never be reached).
+#[cfg(test)]
+pub(crate) fn binds_a_key_twice<A>(table: &[Binding<A>]) -> bool {
+    let all: Vec<_> = table.iter().flat_map(|binding| binding.keys).collect();
+    all.iter()
+        .enumerate()
+        .any(|(at, key)| all[..at].contains(key))
+}
+
+/// `true` if the row fits the help box as `render.rs` draws it: [`HELP_WIDTH`] columns, 2 for the border, then a
+/// space, the label padded to [`HELP_LABEL_WIDTH`] columns and the text (so the text has 25 columns).
+#[cfg(test)]
+pub(crate) fn help_row_fits(row: &HelpRow) -> bool {
+    row.label.chars().count() <= HELP_LABEL_WIDTH
+        && 1 + HELP_LABEL_WIDTH + row.what.chars().count() <= usize::from(HELP_WIDTH) - 2
+}
+
+/// Asserts that every help row of `table`, then of the global table (drawn under it), fits the help box.
+#[cfg(test)]
+pub(crate) fn assert_help_fits_with_global<A>(table: &[Binding<A>]) {
+    for row in help_rows(table).into_iter().chain(help_rows(&GLOBAL)) {
+        assert!(help_row_fits(&row), "{row:?}");
+    }
 }
 
 /// Global actions.
@@ -139,6 +170,58 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn a_key_bound_twice_is_detected() {
+        let twice = [
+            Binding {
+                label: "r",
+                what: "Refresh",
+                action: (),
+                keys: &[(KeyCode::Char('r'), KeyModifiers::NONE)],
+            },
+            Binding {
+                label: "x",
+                what: "Other",
+                action: (),
+                keys: &[
+                    (KeyCode::Char('x'), KeyModifiers::NONE),
+                    (KeyCode::Char('r'), KeyModifiers::NONE),
+                ],
+            },
+        ];
+        assert!(binds_a_key_twice(&twice));
+        assert!(!binds_a_key_twice(&twice[..1]));
+        // The same character with another modifier is another key.
+        assert!(!binds_a_key_twice(&[
+            Binding {
+                label: "s",
+                what: "A",
+                action: (),
+                keys: &[(KeyCode::Char('s'), KeyModifiers::NONE)],
+            },
+            Binding {
+                label: "Ctrl-S",
+                what: "B",
+                action: (),
+                keys: &[(KeyCode::Char('s'), KeyModifiers::CONTROL)],
+            },
+        ]));
+        assert!(!binds_a_key_twice(&GLOBAL));
+    }
+
+    #[test]
+    fn the_help_box_width_is_counted_with_its_border_and_label_column() {
+        let row = |label, what| HelpRow { label, what };
+        // 25 and 26 characters.
+        assert!(help_row_fits(&row("12345678", "abcdefghijklmnopqrstuvwxy")));
+        assert!(!help_row_fits(&row(
+            "12345678",
+            "abcdefghijklmnopqrstuvwxyz"
+        )));
+        assert!(!help_row_fits(&row("123456789", "a")));
+        assert_help_fits_with_global::<Global>(&[]);
     }
 
     #[test]

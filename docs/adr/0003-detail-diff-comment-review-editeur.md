@@ -457,7 +457,7 @@ demandé, rien ne change pour les écrans existants.
 ### 4. Écrans (un module par écran, ADR 0002)
 
 Chaque écran a sa table de touches (`Binding`, aucune touche réservée, test `uses_reserved_key`), sa ligne
-d'aide d'au plus 26 caractères, et n'affiche du texte venu du réseau qu'à travers `text::clean` (§ 7). Les
+d'aide d'au plus 25 caractères, et n'affiche du texte venu du réseau qu'à travers `text::clean` (§ 7). Les
 textes entre guillemets sont exacts : les tests au harnais les cherchent à l'écran.
 
 ```rust
@@ -914,7 +914,7 @@ globale comme partout (`render.rs:41`) :
 | `Filter` (`/`) | `Enter` Keep the filter · `Esc` Clear and leave · `Bksp` Delete a character |
 | `Prompt` (`o`) | `Enter` Open the repo · `Esc` Cancel · `Bksp` Delete a character |
 
-Libellés d'au plus 8 caractères, textes d'au plus 26 (règle de `HelpRow`, `keys.rs:12`). Tests de bout en
+Libellés d'au plus 8 caractères, textes d'au plus 25 (règle de `HelpRow`, `keys.rs:12`). Tests de bout en
 bout (`ghu/tests/repo_list.rs`) :
 
 - `the_help_opened_from_the_filter_lists_the_filter_keys` : `/`, `no`, `F1` → touches du filtre, ni `Open the

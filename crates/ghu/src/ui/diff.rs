@@ -1322,10 +1322,49 @@ mod tests {
     #[test]
     fn the_key_table_uses_no_reserved_key_and_its_help_fits() {
         assert!(!keys::uses_reserved_key(&TABLE));
-        for row in keys::help_rows(&TABLE) {
-            assert!(row.label.chars().count() <= 8, "{}", row.label);
-            assert!(row.what.chars().count() <= 26, "{}", row.what);
+        keys::assert_help_fits_with_global(&TABLE);
+    }
+
+    fn press(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
+        KeyEvent::new(code, modifiers)
+    }
+
+    #[test]
+    fn the_help_names_the_cursor_keys_c_and_s_and_they_trigger_their_action() {
+        let rows = keys::help_rows(&TABLE);
+        let row = |label: &str| rows.iter().find(|row| row.label == label).copied();
+        // The cursor (ADR 0004 § 6): the help rows of the keys that move it.
+        for (label, what) in [
+            ("Up/k", "Previous line"),
+            ("Down/j", "Next line"),
+            ("PgUp", "Page up"),
+            ("PgDn", "Page down"),
+            ("c", "Comment this line"),
+            ("s", "Submit review"),
+        ] {
+            assert_eq!(row(label).map(|row| row.what), Some(what), "{label}");
         }
+        let at = |code, modifiers| keys::lookup(&TABLE, press(code, modifiers));
+        let none = KeyModifiers::NONE;
+        assert!(matches!(
+            at(KeyCode::Char('c'), none),
+            Some(Action::Comment)
+        ));
+        assert!(matches!(at(KeyCode::Char('s'), none), Some(Action::Submit)));
+        assert!(matches!(at(KeyCode::Up, none), Some(Action::Up)));
+        assert!(matches!(at(KeyCode::Char('j'), none), Some(Action::Down)));
+        assert!(matches!(at(KeyCode::PageUp, none), Some(Action::PageUp)));
+        assert!(matches!(
+            at(KeyCode::PageDown, none),
+            Some(Action::PageDown)
+        ));
+        // `Ctrl-S` belongs to the writing screens, never to the Diff: no Line comment is published from here.
+        assert!(at(KeyCode::Char('s'), KeyModifiers::CONTROL).is_none());
+    }
+
+    #[test]
+    fn the_key_table_binds_no_key_twice() {
+        assert!(!keys::binds_a_key_twice(&TABLE));
     }
 
     #[test]

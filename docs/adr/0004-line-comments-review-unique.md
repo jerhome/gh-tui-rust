@@ -536,7 +536,7 @@ la fois (alors il faudra un moyen d'afficher et d'éditer des Line comments hors
 ### 6. Écrans (textes exacts entre guillemets ; les tests au harnais les cherchent)
 
 Pluriels : `1 line comment`, `<n> line comments` ; `1 file`, `<n> files` (choix réversible, la spec ne donne que
-le pluriel). `<path>` : `text::clean` du chemin. Toute ligne d'aide : libellé de 8 caractères au plus, texte de 26
+le pluriel). `<path>` : `text::clean` du chemin. Toute ligne d'aide : libellé de 8 caractères au plus, texte de 25
 au plus, aucune touche réservée (règles de `keys.rs`).
 
 #### Diff (T2, T3, T4, T5)
@@ -958,6 +958,13 @@ Après T8 : `discard_question` (`render.rs`) reprend `plural` d'`unpublished.rs`
 Les rangées Stale : en-tête jaune et atténué (§ 5), texte jaune. Les tests de T8 partent d'un head `1111111…` pour
 que la forme courte se distingue. Méthode : rouge non vu avant le code pour `unpublished.rs` et
 `tests/pr_changed.rs`, compensé par des mutations (`dev`, puis `qa` sur OVH) ; noté pour la rétro.
+
+**Note de #24 (2026-12-03, T10, session principale)** : la règle de largeur d'une ligne d'aide est de **25**
+caractères (boîte de 36 colonnes : 2 de bordure, 1 espace, 8 de libellé), amendée ici, au § 6 et dans l'ADR 0003 ;
+`HELP_WIDTH` et `HELP_LABEL_WIDTH` sont partagés par `render.rs` et `keys.rs`. Guide d'essai 0.2 réduit à
+10 vérifications (vrai GitHub, vrai terminal, éditeur), avec le compte personnel fixé par `GH_TOKEN` ; l'étape 10
+vérifie « À vérifier » n° 6 (publication sur l'ancien commit). `UnpublishedSet::files`, sans lecteur, est retiré
+à la livraison de la 0.2.
 
 ## Risques
 

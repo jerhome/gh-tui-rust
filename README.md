@@ -1,8 +1,8 @@
 # ghu — a GitHub client in your terminal
 
 `ghu` lists your GitHub repos and their pull requests, shows a PR (description, verdicts, conversation) and its
-diff, and lets you publish a Comment or a Review (Approve / Request changes) on it. Nothing is published without a
-confirmation screen.
+diff, and lets you publish a Comment or a Review (Approve / Request changes) on it, with Line comments (comments on
+a line of the diff). Nothing is published without a confirmation screen.
 
 Repository: `jerhome/gh-tui-rust` (this repo). Licence: MIT. Version 0.1.
 
@@ -84,7 +84,37 @@ says what you may do: nothing on a closed or merged PR or an archived repo, Comm
 
 ### Diff
 
-Changed files on the left, the unified diff of the selected file on the right (no line wrap).
+Changed files on the left, the unified diff of the selected file on the right (no line wrap). A cursor (the
+highlighted row) moves line by line; `c` writes a Line comment on that line and `s` publishes your Line comments
+(see [Line comments](#line-comments)).
+
+## Line comments
+
+A Line comment is a comment on one line of the diff of a PR, on the right side (added or unchanged line) or the left
+side (removed line).
+
+- In the Diff, move the cursor to the line and press `c`. You type the text, then `Ctrl-S` **keeps** it: nothing is
+  sent. The line then shows `■` (kept, not published yet, with its text in yellow under the line); a `•` is a Line
+  comment already published on GitHub. The file list shows `■<n>` for the files that have kept ones, and the PR
+  detail counts them (`<n> unpublished line comments`). `c` on a line that already has one edits it; `Ctrl-S`
+  on an empty text removes it.
+- `s` (on the Diff or on the PR detail, when at least one Line comment is kept) opens a Review **without verdict**
+  that carries every kept Line comment. Its text is required. `a` (Approve) and `x` (Request changes) also
+  carry them. All of them go in one request.
+- **Confirmations**: the Review screen shows what will be published (the verdict, the Line comments, their files)
+  and nothing is sent before `y` / `Enter`. On success the kept Line comments are gone and the PR detail is
+  reloaded; on a failure they are all kept.
+- **Leaving with Line comments kept**: `q`, or `Esc` from the PR detail back to the list of PRs, asks
+  `Discard <n> unpublished line comments? y / n`; `y` discards them, `n` or `Esc` stays. `Ctrl-C` quits
+  without asking.
+- If the PR gets a new commit while you write, a banner says so. Your kept Line comments are still shown (read
+  only, under the file header, with the commit they were written on) and `s` still publishes them on that commit;
+  GitHub may refuse the ones whose line has changed (an error says so and everything is kept). `c` is refused
+  until you publish or discard them.
+- `c` does nothing on a line GitHub cannot take a comment on, and is refused on an archived repo or a closed or
+  merged PR.
+- Published Line comments are shown under their line (`@author · date`); Outdated ones (their line has changed) and
+  those on a whole file are not shown, only counted in a note under the file header.
 
 ### Comment and Review
 
@@ -124,12 +154,18 @@ Examples: `export VISUAL=nano` (Linux / WSL), `$env:VISUAL = 'code.cmd --wait'` 
 | `GHU_LOG` | Log level or filter, `tracing` `EnvFilter` syntax (default `info`) |
 | `GHU_API_URL` | API base URL (default `https://api.github.com`); meant for the test server `gh-fake` |
 
-## Limits of version 0.1
+## Limits
 
-- Comments on a line of the diff are not supported yet (planned for 0.2); Comment and Review apply to the whole PR.
+- Line comments: single lines only, no ranges; no replies to a discussion thread.
+- Nothing is saved on disk: quitting loses the kept Line comments (the question above is the only guard, and
+  `Ctrl-C` skips it).
+- The text is required for `s`.
+- One version of the PR at a time: going back to the list of PRs discards the kept Line comments, which is the way
+  to start again on a new commit.
+- A kept Line comment whose line is no longer in the patch is not drawn, but it is still counted and still sent.
 - Pending reviews (started on the website) are ignored; one of yours on a PR makes GitHub refuse a new Review
   (422, explained on screen).
-- No checks (CI), no commit list, no "my PRs" screen, no reply to discussion threads; no periodic refresh (`r`,
+- No checks (CI), no commit list, no "my PRs" screen; no periodic refresh (`r`,
   and automatic after a publication).
 - Text width: wide and combined characters (emoji ZWJ sequences, zero-width marks) are measured heuristically;
   the cursor may be off by a column on such text.

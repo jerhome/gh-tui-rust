@@ -856,7 +856,7 @@ mod tests {
                 let rows = compose.help();
                 assert_eq!(rows.len(), if phase == Phase::Writing { 3 } else { 2 });
                 for row in rows {
-                    assert!(row.label.chars().count() <= 8 && row.what.chars().count() <= 26);
+                    assert!(keys::help_row_fits(&row), "{row:?}");
                 }
             }
         }
@@ -1236,6 +1236,27 @@ mod tests {
     }
 
     #[test]
+    fn every_help_row_of_the_writing_screens_fits_the_box_with_the_global_rows() {
+        assert!(!keys::binds_a_key_twice(&WRITING));
+        assert!(!keys::binds_a_key_twice(&WRITING_LINE));
+        assert!(!keys::binds_a_key_twice(&CONFIRM));
+        // The Line comment screen is the only one whose Ctrl-S keeps the text instead of reviewing it.
+        let line = keys::help_rows(&WRITING_LINE);
+        assert_eq!(
+            (line[0].label, line[0].what),
+            ("Ctrl-S", "Keep, publish later")
+        );
+        let plain = keys::help_rows(&WRITING);
+        assert_eq!(
+            (plain[0].label, plain[0].what),
+            ("Ctrl-S", "Review, then publish")
+        );
+        keys::assert_help_fits_with_global(&WRITING_LINE);
+        keys::assert_help_fits_with_global(&WRITING);
+        keys::assert_help_fits_with_global(&CONFIRM);
+    }
+
+    #[test]
     fn a_line_comment_has_its_own_help_and_never_reaches_the_confirmation() {
         let set = UnpublishedSet::new();
         let mut compose = line_screen(gh_client::Side::Right, &set);
@@ -1246,7 +1267,7 @@ mod tests {
             ("Ctrl-S", "Keep, publish later")
         );
         for row in rows {
-            assert!(row.label.chars().count() <= 8 && row.what.chars().count() <= 26);
+            assert!(keys::help_row_fits(&row), "{row:?}");
         }
         let mut shared = test_shared();
         compose.paste("kept", &mut shared);

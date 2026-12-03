@@ -935,6 +935,12 @@ signalés à l'utilisateur).
 - **Faux serveur** : un `line` entier `>= 1` trop grand pour u32 reçoit `Line could not be resolved` (ligne absente
   du patch). La règle 1 du § 2 vaut pour toute Review, même sans Line comment.
 
+**Note de #19 (2026-12-03, T5, session principale)** : un Unpublished line comment dont la clé ne tient sur aucune
+ligne du patch (même head, autre patch : base de la PR changée) n'est pas dessiné, mais il reste compté (`■<n>`,
+détail) et part avec la Review. Écart accepté (cas rare, rien n'est perdu) ; limite à écrire au guide d'essai
+(T10), piste : une rangée `<n> unpublished line comments not shown.`. `Row::Stale` est coupée avec `…` dès T5
+(`diff.rs` était dans ce lot).
+
 ## Risques
 
 | Risque | Déclencheur | Détection | Parade | Retour arrière |

@@ -3,8 +3,8 @@
 use std::time::{Duration, Instant};
 
 use gh_fake::{
-    Access, DEFAULT_TOKEN, Failure, FailureResponse, FakeGitHub, Method, Pull, PullReviewComment,
-    PullState, Repo, Side, State, SubjectType, User,
+    Access, DEFAULT_TOKEN, Failure, FailureResponse, FakeGitHub, Method, Pull, PullHead,
+    PullReviewComment, PullState, Repo, Side, State, SubjectType, User,
 };
 use reqwest::{Client, Response, StatusCode};
 use serde_json::Value;
@@ -1609,6 +1609,15 @@ async fn a_commit_id_that_is_not_40_or_64_hex_digits_is_422() {
         assert_eq!(errors.len(), 1, "{bad}");
         assert!(errors[0].contains("commit_id"), "{errors:?}");
     }
+    fake.with_state(|s| {
+        s.pull_mut("alice", "notes", 1)
+            .unwrap()
+            .previous_heads
+            .push(PullHead {
+                sha: sha64.clone(),
+                files: Vec::new(),
+            });
+    });
     for good in [SHA_OK, sha64.as_str()] {
         let resp = post(
             &fake,
@@ -1624,7 +1633,12 @@ async fn a_commit_id_that_is_not_40_or_64_hex_digits_is_422() {
 async fn publishing_reviews_records_state_commit_body_and_time() {
     let fake = adr_fake().await;
     fake.with_state(|s| {
-        s.pull_mut("alice", "notes", 1).unwrap().reviews.clear();
+        let one = s.pull_mut("alice", "notes", 1).unwrap();
+        one.reviews.clear();
+        one.previous_heads.push(PullHead {
+            sha: "b".repeat(64),
+            files: Vec::new(),
+        });
         s.next_id = 700;
     });
     let sha64 = "b".repeat(64);
@@ -1697,6 +1711,337 @@ async fn a_review_without_event_is_created_pending_and_blocks_the_next() {
         errors,
         ["User can only have one pending review per pull request"]
     );
+}
+
+// -- POST reviews with line comments --
+
+const OLD_SHA: &str = "fedcba9876543210fedcba9876543210fedcba98";
+const R_OWN_LINES: &str = "/repos/alice/notes/pulls/2/reviews";
+
+/// PR 1 (bob): src/a.rs numbered left 1 (context), 2 (removed "b"); right 1 (context), 2 and 3 (added), no
+/// Pending review. PR 2 (alice) gets the same file. PR 1 also keeps an earlier head whose only file has one line.
+async fn lines_fake() -> FakeGitHub {
+    let fake = adr_fake().await;
+    fake.with_state(|s| {
+        let files = vec![PullFile::modified(
+            "src/a.rs",
+            "@@ -1,2 +1,3 @@\n a\n-b\n+c\n+d\n",
+        )];
+        let one = s.pull_mut("alice", "notes", 1).unwrap();
+        one.reviews.clear();
+        one.previous_heads = vec![PullHead {
+            sha: OLD_SHA.to_owned(),
+            files: vec![PullFile::modified("old.rs", "@@ -0,0 +1 @@\n+only\n")],
+        }];
+        s.pull_mut("alice", "notes", 2).unwrap().files = files;
+    });
+    fake
+}
+
+fn line_total(fake: &FakeGitHub) -> (usize, usize) {
+    fake.with_state(|s| {
+        let p = s.pull_mut("alice", "notes", 1).unwrap();
+        (p.reviews.len(), p.line_comments.len())
+    })
+}
+
+fn one_comment(path: &str, line: Value) -> Value {
+    json!({"path": path, "line": line, "side": "RIGHT", "body": "x"})
+}
+
+#[tokio::test]
+async fn a_commit_id_outside_the_pull_is_422_and_checked_before_comments() {
+    let fake = lines_fake().await;
+    let other = "1".repeat(40);
+    let errors = review_errors(&fake, R1, json!({"event": "APPROVE", "commit_id": other})).await;
+    assert_eq!(errors, ["commit_id is not part of the pull request"]);
+    // Rule 1 comes before rule 2.
+    let errors = review_errors(
+        &fake,
+        R1,
+        json!({"event": "COMMENT", "body": "b", "commit_id": other, "comments": "nope"}),
+    )
+    .await;
+    assert_eq!(errors, ["commit_id is not part of the pull request"]);
+    assert_eq!(line_total(&fake), (0, 0), "nothing recorded");
+}
+
+#[tokio::test]
+async fn the_head_and_an_earlier_head_are_accepted_as_commit_id() {
+    let fake = lines_fake().await;
+    for sha in [SHA_OK, OLD_SHA] {
+        let resp = post(&fake, R1, &json!({"event": "APPROVE", "commit_id": sha})).await;
+        assert_eq!(resp.status(), StatusCode::OK, "{sha}");
+    }
+    assert_eq!(line_total(&fake).0, 2);
+}
+
+#[tokio::test]
+async fn comments_that_are_not_an_array_of_objects_is_422() {
+    let fake = lines_fake().await;
+    for bad in [
+        json!("x"),
+        json!({}),
+        json!(null),
+        json!(3),
+        json!([1]),
+        json!([[]]),
+        json!([{}, "x"]),
+    ] {
+        let errors = review_errors(
+            &fake,
+            R1,
+            json!({"event": "COMMENT", "body": "b", "comments": bad}),
+        )
+        .await;
+        assert_eq!(errors, ["comments must be an array of objects"], "{bad}");
+    }
+    // Rule 2 comes before rule 3: a bad entry after a non-object is still the rule 2 message.
+    assert_eq!(line_total(&fake), (0, 0));
+}
+
+async fn comment_error(fake: &FakeGitHub, comments: Value) -> Vec<String> {
+    review_errors(
+        fake,
+        R1,
+        json!({"event": "COMMENT", "body": "b", "comments": comments}),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn each_comment_rule_has_its_own_message() {
+    let fake = lines_fake().await;
+    let need = ["comments need a path and a body"];
+    let line = ["line is required (the fake does not support position)"];
+    let side = ["side must be LEFT or RIGHT"];
+    let path = ["Path could not be resolved"];
+    let gone = ["Line could not be resolved"];
+
+    for bad in [
+        json!({"line": 1, "body": "x"}),
+        json!({"path": 3, "line": 1, "body": "x"}),
+        json!({"path": "src/a.rs", "line": 1}),
+        json!({"path": "src/a.rs", "line": 1, "body": 4}),
+        json!({"path": "src/a.rs", "line": 1, "body": " \n"}),
+    ] {
+        assert_eq!(
+            comment_error(&fake, json!([bad.clone()])).await,
+            need,
+            "{bad}"
+        );
+    }
+    for bad in [json!(null), json!(0), json!(-1), json!("2"), json!(1.5)] {
+        let comments = json!([one_comment("src/a.rs", bad.clone())]);
+        assert_eq!(comment_error(&fake, comments).await, line, "{bad}");
+    }
+    let no_line = json!([{"path": "src/a.rs", "body": "x"}]);
+    assert_eq!(comment_error(&fake, no_line).await, line);
+    for bad in [json!("UP"), json!("left"), json!(5), json!(null)] {
+        let comments = json!([{"path": "src/a.rs", "line": 2, "side": bad, "body": "x"}]);
+        assert_eq!(comment_error(&fake, comments).await, side, "{bad}");
+    }
+    for p in ["nope.rs", "new.png", "moved.txt", "old.rs"] {
+        let comments = json!([one_comment(p, json!(1))]);
+        assert_eq!(comment_error(&fake, comments).await, path, "{p}");
+    }
+    for (side_name, number) in [
+        ("RIGHT", 4),
+        ("LEFT", 3),
+        ("LEFT", 100),
+        ("RIGHT", 4_000_000_000_u64),
+        ("RIGHT", 4_294_967_296_u64),
+        ("LEFT", u64::MAX),
+    ] {
+        let comments =
+            json!([{"path": "src/a.rs", "line": number, "side": side_name, "body": "x"}]);
+        assert_eq!(
+            comment_error(&fake, comments).await,
+            gone,
+            "{side_name} {number}"
+        );
+    }
+    assert_eq!(line_total(&fake), (0, 0), "nothing recorded");
+}
+
+#[tokio::test]
+async fn the_first_fault_of_an_entry_wins_and_entries_are_read_in_order() {
+    let fake = lines_fake().await;
+    // Order inside an entry: path/body, line, side, path resolved, line resolved.
+    let both = json!([{"path": "nope.rs", "line": 0, "side": "UP", "body": " "}]);
+    assert_eq!(
+        comment_error(&fake, both).await,
+        ["comments need a path and a body"]
+    );
+    let line_first = json!([{"path": "nope.rs", "line": 0, "side": "UP", "body": "x"}]);
+    assert_eq!(
+        comment_error(&fake, line_first).await,
+        ["line is required (the fake does not support position)"]
+    );
+    let side_first = json!([{"path": "nope.rs", "line": 1, "side": "UP", "body": "x"}]);
+    assert_eq!(
+        comment_error(&fake, side_first).await,
+        ["side must be LEFT or RIGHT"]
+    );
+    let path_first = json!([{"path": "nope.rs", "line": 99, "side": "LEFT", "body": "x"}]);
+    assert_eq!(
+        comment_error(&fake, path_first).await,
+        ["Path could not be resolved"]
+    );
+    // Across entries: the first bad entry is reported, even when a later one is worse.
+    let two = json!([
+        one_comment("src/a.rs", json!(1)),
+        one_comment("src/a.rs", json!(9)),
+        {"body": "x"}
+    ]);
+    assert_eq!(
+        comment_error(&fake, two).await,
+        ["Line could not be resolved"]
+    );
+}
+
+#[tokio::test]
+async fn the_comment_is_resolved_against_the_version_of_the_commit_id() {
+    let fake = lines_fake().await;
+    // old.rs exists only in the earlier head; src/a.rs only in the current one.
+    let on_old = json!({"event": "COMMENT", "body": "b", "commit_id": OLD_SHA,
+        "comments": [one_comment("src/a.rs", json!(1))]});
+    assert_eq!(
+        review_errors(&fake, R1, on_old).await,
+        ["Path could not be resolved"]
+    );
+    let on_head = json!({"event": "COMMENT", "body": "b", "commit_id": SHA_OK,
+        "comments": [one_comment("old.rs", json!(1))]});
+    assert_eq!(
+        review_errors(&fake, R1, on_head).await,
+        ["Path could not be resolved"]
+    );
+    let ok = json!({"event": "COMMENT", "body": "b", "commit_id": OLD_SHA,
+        "comments": [one_comment("old.rs", json!(1))]});
+    assert_eq!(post(&fake, R1, &ok).await.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_comment_review_with_line_comments_is_accepted_on_an_own_pull() {
+    let fake = lines_fake().await;
+    let body = json!({"event": "COMMENT", "body": "notes", "comments": [
+        {"path": "src/a.rs", "line": 3, "side": "RIGHT", "body": "on d"},
+        {"path": "src/a.rs", "line": 2, "side": "LEFT", "body": "on b"},
+    ]});
+    let resp = post(&fake, R_OWN_LINES, &body).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let review: Value = resp.json().await.unwrap();
+    assert_eq!(review["state"], "COMMENTED");
+    let review_id = review["id"].as_u64().unwrap();
+
+    let list: Value = authed(&fake, "/repos/alice/notes/pulls/2/comments")
+        .await
+        .json()
+        .await
+        .unwrap();
+    let list = list.as_array().unwrap();
+    assert_eq!(list.len(), 2);
+    assert_eq!(list[0]["id"], review_id + 1);
+    assert_eq!(list[1]["id"], review_id + 2);
+    assert_eq!(list[0]["body"], "on d");
+    assert_eq!(list[1]["body"], "on b");
+    assert_eq!(
+        (list[0]["side"].as_str(), list[0]["line"].as_u64()),
+        (Some("RIGHT"), Some(3))
+    );
+    assert_eq!(
+        (list[1]["side"].as_str(), list[1]["line"].as_u64()),
+        (Some("LEFT"), Some(2))
+    );
+    for c in list {
+        assert_eq!(c["pull_request_review_id"], review_id);
+        assert_eq!(c["user"]["login"], "alice");
+        assert_eq!(c["path"], "src/a.rs");
+        assert_eq!(c["subject_type"], "line");
+        assert_eq!(c["commit_id"], "0000000000000000000000000000000000000002");
+        assert_eq!(c["original_commit_id"], c["commit_id"]);
+        assert_eq!(c["original_line"], c["line"]);
+        assert_eq!(c["created_at"], NOW);
+    }
+    assert_eq!(fake.with_state(|s| s.next_id), review_id + 3);
+    // The recorded request keeps what the client sent.
+    let posts = fake.requests();
+    let sent = posts.iter().find(|r| r.method == Method::Post).unwrap();
+    assert_eq!(sent.body.as_ref().unwrap()["comments"][1]["side"], "LEFT");
+}
+
+#[tokio::test]
+async fn a_context_line_accepts_both_sides_and_side_defaults_to_right() {
+    let fake = lines_fake().await;
+    let body = json!({"event": "COMMENT", "body": "b", "comments": [
+        {"path": "src/a.rs", "line": 1, "side": "LEFT", "body": "left ctx"},
+        {"path": "src/a.rs", "line": 1, "side": "RIGHT", "body": "right ctx"},
+        {"path": "src/a.rs", "line": 2, "body": "no side"},
+    ]});
+    assert_eq!(post(&fake, R1, &body).await.status(), StatusCode::OK);
+    let list: Value = authed(&fake, "/repos/alice/notes/pulls/1/comments")
+        .await
+        .json()
+        .await
+        .unwrap();
+    let sides: Vec<_> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| {
+            (
+                c["side"].as_str().unwrap().to_owned(),
+                c["line"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        sides,
+        [
+            ("LEFT".to_owned(), 1),
+            ("RIGHT".to_owned(), 1),
+            ("RIGHT".to_owned(), 2)
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_comment_on_an_earlier_commit_is_served_outdated() {
+    let fake = lines_fake().await;
+    let body = json!({"event": "COMMENT", "body": "b", "commit_id": OLD_SHA,
+        "comments": [one_comment("old.rs", json!(1))]});
+    assert_eq!(post(&fake, R1, &body).await.status(), StatusCode::OK);
+    let list: Value = authed(&fake, "/repos/alice/notes/pulls/1/comments")
+        .await
+        .json()
+        .await
+        .unwrap();
+    let c = &list[0];
+    assert!(c["line"].is_null());
+    assert_eq!(c["original_line"], 1);
+    assert_eq!(c["commit_id"], OLD_SHA);
+    assert_eq!(c["original_commit_id"], OLD_SHA);
+}
+
+#[tokio::test]
+async fn a_pending_review_hides_its_line_comments_and_an_empty_list_changes_nothing() {
+    let fake = lines_fake().await;
+    let body = json!({"comments": [one_comment("src/a.rs", json!(2))]});
+    assert_eq!(post(&fake, R1, &body).await.status(), StatusCode::OK);
+    let list: Value = authed(&fake, "/repos/alice/notes/pulls/1/comments")
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert!(
+        list.as_array().unwrap().is_empty(),
+        "Pending review: not served"
+    );
+    assert_eq!(line_total(&fake), (1, 1), "but recorded");
+    let empty = lines_fake().await;
+    let resp = post(&empty, R1, &json!({"event": "APPROVE", "comments": []})).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(line_total(&empty), (1, 0));
 }
 
 // -- state helpers and demo --

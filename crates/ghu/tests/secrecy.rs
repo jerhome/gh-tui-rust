@@ -171,3 +171,42 @@ async fn the_token_never_shows_when_github_refuses_a_review_with_a_422() {
     assert_hidden("the screen", &app.screen());
     assert_hidden("the logs", &logs.text());
 }
+
+#[tokio::test]
+async fn the_token_and_the_texts_never_show_when_line_comments_are_published() {
+    let logs = LogCapture::start();
+    let mut state = review_state();
+    state.pulls[0].files = vec![gh_fake::PullFile::modified(
+        "a.rs",
+        "@@ -1,2 +1,2 @@\n-old\n+new",
+    )];
+    let mut app = Harness::start(state).await;
+    app.open_first_detail().await;
+    app.open_diff_at("+new").await;
+    app.cursor_to("+new");
+    app.press(KeyCode::Char('c'));
+    app.wait_for("Ctrl-S keep").await;
+    app.type_text("private line remark");
+    app.ctrl('s');
+    app.wait_for("Line comment saved, not published yet.").await;
+    app.press(KeyCode::Char('s'));
+    app.wait_for("Review: no verdict").await;
+    app.type_text("private review text");
+    app.ctrl('s');
+    app.press(KeyCode::Char('y'));
+    app.wait_for("Review published: 1 line comment.").await;
+    app.settle().await;
+    let post = app
+        .fake
+        .requests()
+        .into_iter()
+        .find(|r| r.method == Method::Post)
+        .expect("the review was posted");
+    assert_eq!(post.token.as_deref(), Some(SECRET));
+    assert_hidden("the screen", &app.screen());
+    let text = logs.text();
+    assert_hidden("the logs", &text);
+    for private in ["private line remark", "private review text"] {
+        assert!(!text.contains(private), "{private:?} is in the logs");
+    }
+}

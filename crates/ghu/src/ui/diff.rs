@@ -5,21 +5,30 @@
 //! the second leaves the patch readable. Every text from the network goes through [`text::clean`]; the patch is
 //! split with `str::lines()` (so `\n` and `\r\n` end a line) and drawn without wrapping, windowed by screen
 //! columns (a CJK character or an emoji takes two).
+//!
+//! `c` writes an Unpublished line comment on the line under the cursor and `s` opens the Review without Verdict
+//! (ADR 0004 § 6), both in the PR's [`UnpublishedSet`], lent by the detail; the actions are recomputed from each
+//! load, as on the detail.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
-use gh_client::{Anchor, FileChange, FileStatus, LineComment, PrNumber, RepoName};
+use gh_client::{
+    Anchor, CommitSha, FileChange, FileStatus, LineComment, PrNumber, PullDetail, RepoName, User,
+};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph, Wrap};
 
+use super::compose::{ComposeScreen, Kind, Target};
 use super::keys::{self, Binding};
 use super::patch::number_lines;
+use super::pr_detail::{Actions, actions, allowed, refusal_text};
 use super::text::{clean, clusters};
-use super::{Flow, HelpRow, Outcome, RequestId, Shared, View, error_message};
+use super::unpublished::{LineKey, UnpublishedSet};
+use super::{Flow, HelpRow, Notice, Outcome, RequestId, Shared, Signal, View, error_message};
 use crate::{KeyCode, KeyEvent, KeyModifiers};
 
 /// The Diff's load (ADR 0004 § 6): `Client::pull`, then `pull_files`, then `pull` again, in one task
@@ -31,16 +40,8 @@ use crate::{KeyCode, KeyEvent, KeyModifiers};
 #[derive(Debug)]
 pub(crate) struct DiffPage {
     /// The head both pulls agree on; `None` when it moved during the load.
-    #[expect(
-        dead_code,
-        reason = "read by the actions on a line, which the Diff does not have yet"
-    )]
     pub(crate) head: Option<gh_client::CommitSha>,
     /// The second `pull` answer.
-    #[expect(
-        dead_code,
-        reason = "read by the actions on a line, which the Diff does not have yet"
-    )]
     pub(crate) pull: gh_client::PullDetail,
     /// The changed files (`pull_files`), GitHub's order.
     pub(crate) files: Vec<gh_client::FileChange>,
@@ -65,10 +66,12 @@ enum Action {
     Next,
     Previous,
     Refresh,
+    Comment,
+    Submit,
 }
 
 /// The key map of the screen, in the order of the help.
-const TABLE: [Binding<Action>; 9] = [
+const TABLE: [Binding<Action>; 11] = [
     Binding {
         label: "n",
         what: "Next file",
@@ -135,6 +138,18 @@ const TABLE: [Binding<Action>; 9] = [
         action: Action::Refresh,
         keys: &[(KeyCode::Char('r'), KeyModifiers::NONE)],
     },
+    Binding {
+        label: "c",
+        what: "Comment this line",
+        action: Action::Comment,
+        keys: &[(KeyCode::Char('c'), KeyModifiers::NONE)],
+    },
+    Binding {
+        label: "s",
+        what: "Submit review",
+        action: Action::Submit,
+        keys: &[(KeyCode::Char('s'), KeyModifiers::NONE)],
+    },
 ];
 
 /// What the screen has to show.
@@ -194,8 +209,19 @@ pub(crate) struct DiffScreen {
     page: Cell<usize>,
     list_offset: Cell<usize>,
     /// The rows of one file (the index of the file, then its layout): built once, not at every frame. Emptied by
-    /// every change of file or of data ([`Self::select`], [`Self::set_files`], [`Self::set_comments`]).
+    /// every change of file or of data ([`Self::select`], [`Self::set_files`], [`Self::set_comments`]); built
+    /// again when [`UnpublishedSet::version`] changed.
     layout: RefCell<Option<(usize, FileRows)>>,
+    /// The signed-in user, as the detail loaded it; `None` while it was not loaded (then `c` and `s` do nothing).
+    viewer: Option<User>,
+    /// The PR's Unpublished line comments, owned by the detail below.
+    unpublished: UnpublishedSet,
+    /// The head of the latest [`DiffPage`] (`None`: it moved during that load) and its pull, from which the
+    /// actions are computed; `pull` is `None` until the first page.
+    head: Option<CommitSha>,
+    pull: Option<PullDetail>,
+    /// A Review was published from this screen: `Esc` closes it with [`Signal::Published`] (the detail reloads).
+    published: bool,
 }
 
 /// One row of the right pane under the file header.
@@ -206,6 +232,8 @@ enum Row {
     Patch { index: usize, marked: bool },
     /// `<author> · <date>` of a Line comment, indented and cleaned.
     CommentHead(String),
+    /// A read-only row of an Unpublished line comment written on another version ([`UnpublishedSet::stale_in_file`]).
+    Stale(Line<'static>),
     /// One line of the text of a Line comment, indented and cleaned.
     CommentLine(String),
 }
@@ -219,12 +247,23 @@ struct FileRows {
     patch_lines: usize,
     /// The width the notices were wrapped to.
     width: usize,
+    /// [`UnpublishedSet::version`] when the rows were built.
+    version: u64,
 }
 
 impl DiffScreen {
-    /// Opened by `d` on the detail; starts loading the files and the Line comments at once.
-    pub(crate) fn new(repo: RepoName, number: PrNumber, shared: &mut Shared) -> Self {
+    /// Opened by `d` on the detail with what the detail knows: `viewer` (`None` while the detail is not loaded)
+    /// and its [`UnpublishedSet`]. Starts loading the files and the Line comments at once.
+    pub(crate) fn new(
+        repo: RepoName,
+        number: PrNumber,
+        viewer: Option<User>,
+        unpublished: UnpublishedSet,
+        shared: &mut Shared,
+    ) -> Self {
         let mut screen = Self::empty(repo, number);
+        screen.viewer = viewer;
+        screen.unpublished = unpublished;
         screen.load(shared);
         screen
     }
@@ -246,6 +285,11 @@ impl DiffScreen {
             page: Cell::new(0),
             list_offset: Cell::new(0),
             layout: RefCell::new(None),
+            viewer: None,
+            unpublished: UnpublishedSet::new(),
+            head: None,
+            pull: None,
+            published: false,
         }
     }
 
@@ -351,6 +395,84 @@ impl DiffScreen {
         self.load = Load::Loaded(files);
     }
 
+    /// `c`: opens the writing of an Unpublished line comment on the line under the cursor, in this order (ADR 0004
+    /// § 6): nothing without a page or a viewer; the reason when nothing may be published; nothing on a file
+    /// without patch, while loading, or on a line that cannot be commented; a notice when the head moved during
+    /// the load, or when the set was written on another version.
+    fn comment_line(&mut self, shared: &mut Shared) -> Flow {
+        let (Some(pull), Some(viewer)) = (&self.pull, &self.viewer) else {
+            return Flow::Handled;
+        };
+        if let Actions::None(refusal) = actions(pull, viewer) {
+            shared.notify(Notice::Error(refusal_text(refusal).to_owned()));
+            return Flow::Handled;
+        }
+        if self.pending_page.is_some() {
+            return Flow::Handled;
+        }
+        let Some(file) = self.files().get(self.selected) else {
+            return Flow::Handled;
+        };
+        let Some(patch) = file.patch.as_deref() else {
+            return Flow::Handled;
+        };
+        let numbered = number_lines(patch);
+        let at = self.cursor.min(numbered.len().saturating_sub(1));
+        let Some((side, line)) = numbered.get(at).and_then(|line| line.anchor()) else {
+            return Flow::Handled;
+        };
+        let Some(head) = &self.head else {
+            shared.notify(Notice::Error(
+                "The PR changed while loading: press r.".to_owned(),
+            ));
+            return Flow::Handled;
+        };
+        if let Err(stale) = self.unpublished.check_writable(head) {
+            shared.notify(Notice::Error(stale.message()));
+            return Flow::Handled;
+        }
+        let key = LineKey {
+            path: file.path.clone(),
+            side,
+            line,
+        };
+        let target = self.target(head);
+        Flow::Push(Box::new(ComposeScreen::line_comment(
+            target,
+            key,
+            self.unpublished.clone(),
+        )))
+    }
+
+    /// `s`: the Review without Verdict, as on the detail: at least one Unpublished line comment and a PR that
+    /// may receive a Review (an Own PR included); nothing otherwise.
+    fn submit(&mut self) -> Flow {
+        let (Some(pull), Some(viewer)) = (&self.pull, &self.viewer) else {
+            return Flow::Handled;
+        };
+        let kind = Kind::Review(None);
+        if !allowed(actions(pull, viewer), kind, &self.unpublished) {
+            return Flow::Handled;
+        }
+        let target = self.target(&pull.head_sha);
+        let draft = self.unpublished.take_draft(kind);
+        Flow::Push(Box::new(ComposeScreen::new(
+            target,
+            kind,
+            draft,
+            self.unpublished.clone(),
+        )))
+    }
+
+    /// The PR of this screen, at `head`, for a compose screen.
+    fn target(&self, head: &CommitSha) -> Target {
+        Target {
+            repo: self.repo.clone(),
+            number: self.number,
+            head: head.clone(),
+        }
+    }
+
     /// Replaces the Line comments after a (re)load or a failure.
     fn set_comments(&mut self, comments: Comments) {
         self.layout.take();
@@ -382,7 +504,14 @@ impl View for DiffScreen {
     }
 
     fn key(&mut self, key: KeyEvent, shared: &mut Shared) -> Flow {
+        // After a publication from here, going back reloads the detail (ADR 0004 § 6, story 36).
+        if self.published && key.code == KeyCode::Esc && key.modifiers == KeyModifiers::NONE {
+            shared.pop(Some(Signal::Published));
+            return Flow::Handled;
+        }
         match keys::lookup(&TABLE, key) {
+            Some(Action::Comment) => return self.comment_line(shared),
+            Some(Action::Submit) => return self.submit(),
             Some(Action::Next) => self.select(1),
             Some(Action::Previous) => self.select(-1),
             Some(Action::Up) => self.cursor_up(1),
@@ -413,6 +542,11 @@ impl View for DiffScreen {
             match outcome {
                 Outcome::DiffPage(Ok(page)) => {
                     tracing::debug!(files = page.files.len(), "changed files loaded");
+                    if let Some(head) = &page.head {
+                        self.unpublished.seen_head(head);
+                    }
+                    self.head = page.head;
+                    self.pull = Some(page.pull);
                     self.set_files(page.files);
                 }
                 Outcome::DiffPage(Err(error)) => {
@@ -443,6 +577,18 @@ impl View for DiffScreen {
             return Some(outcome);
         }
         None
+    }
+
+    /// [`Signal::Published`] (a Review published from here): reloads both requests, and `Esc` will reload the
+    /// detail. [`Signal::Kept`]: the text goes to the set, given back by the next Review opened on this PR.
+    fn signal(&mut self, signal: Signal, shared: &mut Shared) {
+        match signal {
+            Signal::Published => {
+                self.published = true;
+                self.load(shared);
+            }
+            Signal::Kept(draft) => self.unpublished.keep_draft(draft),
+        }
     }
 
     fn render(&self, frame: &mut Frame<'_>, area: Rect) {
@@ -506,22 +652,34 @@ impl DiffScreen {
     }
 
     /// The rows of file `index`: built by the first frame that draws it, then kept.
-    fn layout_of(&self, file: &FileChange, width: usize) -> FileRows {
+    fn layout_of(&self, file: &FileChange, width: usize, version: u64) -> FileRows {
         let (comments, load_error) = self.comments.of_file(&file.path);
-        build_layout(
+        let mut layout = build_layout(
             file.patch.as_deref().unwrap_or(""),
             &comments,
             load_error,
+            self.unpublished
+                .stale_in_file(&file.path, self.head.as_ref()),
             width,
-        )
+        );
+        layout.version = version;
+        layout
     }
 
     fn render_patch(&self, frame: &mut Frame<'_>, area: Rect, index: usize, file: &FileChange) {
         let block = Block::bordered();
         let inner = block.inner(area);
         frame.render_widget(block, area);
-        let [header, body] =
-            Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(inner);
+        let banner = self.unpublished.banner();
+        let [banner_area, header, body] = Layout::vertical([
+            Constraint::Length(u16::from(banner.is_some())),
+            Constraint::Length(1),
+            Constraint::Min(0),
+        ])
+        .areas(inner);
+        if let Some(banner) = banner {
+            frame.render_widget(banner, banner_area);
+        }
         let width = usize::from(inner.width);
         frame.render_widget(
             Line::from(truncate_cols(&header_text(file), width)).bold(),
@@ -530,11 +688,15 @@ impl DiffScreen {
         let rows = usize::from(body.height);
         self.page.set(rows);
         let mut cache = self.layout.borrow_mut();
-        // The notices wrap to the width: the rows are built again when the width changes.
-        if !matches!(&*cache, Some((kept, rows)) if *kept == index && rows.width == width) {
+        // The notices wrap to the width: the rows are built again when the width changes, and when the
+        // Unpublished line comments changed.
+        let version = self.unpublished.version();
+        if !matches!(&*cache, Some((kept, rows)) if *kept == index && rows.width == width && rows.version == version)
+        {
             *cache = None;
         }
-        let (_, layout) = cache.get_or_insert_with(|| (index, self.layout_of(file, width)));
+        let (_, layout) =
+            cache.get_or_insert_with(|| (index, self.layout_of(file, width, version)));
         let Some(patch) = file.patch.as_deref() else {
             self.max_scroll.set(0);
             self.max_hscroll.set(0);
@@ -603,13 +765,16 @@ fn highlighted(mut line: Line<'static>, width: usize) -> Line<'static> {
     line.reversed()
 }
 
-/// The rows of a file: its notices, then each line of `patch` followed by the published Line comments under it
-/// (`comments` are those of the file, in the order of the client). `load_error` is the message of a failed Line
-/// comments load. The notices are wrapped to `width` columns: one logical row, several rows on screen.
+/// The rows of a file: its notices, the read-only rows of `stale` (Unpublished line comments of another version),
+/// then each line of `patch` followed by the published Line comments under it (`comments` are those of the file,
+/// in the order of the client). `load_error` is the message of a failed Line comments load. The notices are
+/// wrapped to `width` columns: one logical row, several rows on screen. `version` is left at 0 (set by the
+/// caller).
 fn build_layout(
     patch: &str,
     comments: &[&LineComment],
     load_error: Option<&str>,
+    stale: Vec<Line<'static>>,
     width: usize,
 ) -> FileRows {
     let numbered = number_lines(patch);
@@ -634,6 +799,7 @@ fn build_layout(
     if let Some(text) = hidden_notice(outdated, whole_file) {
         push_notice(&mut rows, &text, false, width);
     }
+    rows.extend(stale.into_iter().map(Row::Stale));
     let mut longest = 0;
     let mut patch_lines = 0;
     for (index, raw) in patch.lines().enumerate() {
@@ -663,6 +829,7 @@ fn build_layout(
         longest,
         patch_lines,
         width,
+        version: 0,
     }
 }
 
@@ -751,6 +918,7 @@ fn row_line(row: &Row, raw: &str, hscroll: usize, width: usize) -> Line<'static>
             Style::new().add_modifier(Modifier::BOLD | Modifier::DIM),
         )),
         Row::CommentLine(text) => Line::from(truncate_cols(text, width)),
+        Row::Stale(line) => line.clone(),
     }
 }
 
@@ -911,6 +1079,50 @@ mod tests {
             PrNumber::new(1).expect("number"),
             files,
         )
+    }
+
+    #[tokio::test]
+    async fn c_while_the_head_moved_during_the_load_says_to_reload_and_opens_nothing() {
+        let mut state = State::new(User {
+            login: "alice".into(),
+            id: 1,
+        });
+        state.repos = vec![Repo::new("alice", "notes")];
+        let mut pull = Pull::new("alice", "notes", 1, "Title", "bob");
+        pull.files = vec![PullFile::modified("a.rs", "@@ -1 +1 @@\n+new")];
+        state.pulls = vec![pull];
+        let token = state.token.clone();
+        let fake = FakeGitHub::start(state).await.expect("fake server");
+        let client = Client::new(
+            ApiBase::parse(&fake.base_url()).expect("base url"),
+            Token::new(token).expect("token"),
+        )
+        .expect("client");
+        let name = RepoName::new("alice", "notes").expect("repo name");
+        let number = PrNumber::new(1).expect("number");
+        let files = client.pull_files(&name, number).await.expect("files");
+        let pull = client.pull(&name, number).await.expect("pull");
+        let viewer = client.current_user().await.expect("user");
+        let mut screen = DiffScreen::loaded(name, number, files);
+        screen.pull = Some(pull);
+        screen.viewer = Some(viewer);
+        screen.head = None;
+        screen.cursor = 1;
+        let mut shared = super::super::text_area::test_shared();
+        assert!(matches!(
+            screen.key(
+                KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE),
+                &mut shared
+            ),
+            Flow::Handled
+        ));
+        assert_eq!(
+            shared.notice,
+            Some(Notice::Error(
+                "The PR changed while loading: press r.".to_owned()
+            ))
+        );
+        assert!(shared.pushed.is_empty());
     }
 
     /// Draws `screen` on a `width` x `height` terminal and returns the buffer.

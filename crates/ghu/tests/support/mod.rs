@@ -313,6 +313,93 @@ impl Harness {
     }
 }
 
+/// A state signed in as `alice`, with the single repo `alice/notes` and `pulls` (no demo data).
+pub fn notes_state(pulls: Vec<gh_fake::Pull>) -> State {
+    let mut state = State::new(gh_fake::User {
+        login: "alice".into(),
+        id: 1,
+    });
+    state.repos = vec![gh_fake::Repo::new("alice", "notes")];
+    state.pulls = pulls;
+    state
+}
+
+impl Harness {
+    /// Ctrl + `c` (`ctrl('s')`, `ctrl('e')`), through [`Harness::press_with`] (runs the editor like it).
+    pub fn ctrl(&mut self, c: char) {
+        self.press_with(KeyCode::Char(c), KeyModifiers::CONTROL);
+    }
+
+    /// From the Repo list: waits for it, Enter on the first repo, waits `Pull requests (open)`, settles, Enter on
+    /// the first PR, waits `Description`, settles. Panics with the screen after [`WAIT`].
+    pub async fn open_first_detail(&mut self) {
+        self.settle().await;
+        self.press(KeyCode::Enter);
+        self.wait_for("Pull requests (open)").await;
+        self.settle().await;
+        self.press(KeyCode::Enter);
+        self.wait_for("Description").await;
+        self.settle().await;
+    }
+
+    /// From the detail: `d`, waits for `needle` (a text of the patch), settles.
+    pub async fn open_diff_at(&mut self, needle: &str) {
+        self.press(KeyCode::Char('d'));
+        self.wait_for(needle).await;
+        self.settle().await;
+    }
+
+    /// Presses Down until the highlighted row ([`Harness::reversed_rows`]) contains `needle`. Panics with the
+    /// screen when the highlighted row stops changing (end of the patch) or after 500 presses.
+    pub fn cursor_to(&mut self, needle: &str) {
+        let mut last = self.reversed_rows();
+        for _ in 0..500 {
+            if last.iter().any(|row| row.contains(needle)) {
+                return;
+            }
+            self.press(KeyCode::Down);
+            let now = self.reversed_rows();
+            if now == last {
+                break;
+            }
+            last = now;
+        }
+        let screen = self.screen();
+        panic!("the cursor never reached {needle:?}; screen:\n{screen}");
+    }
+
+    /// The recorded requests with method POST on `path` (`/repos/alice/notes/pulls/1/reviews`), in order.
+    pub fn posts_to(&self, path: &str) -> Vec<gh_fake::RecordedRequest> {
+        self.fake
+            .requests()
+            .into_iter()
+            .filter(|r| r.method == gh_fake::Method::Post && r.path == path)
+            .collect()
+    }
+
+    /// Asserts that the fake recorded no request other than GET (no publication). Panics with the list.
+    pub fn assert_no_write(&self) {
+        let writes: Vec<_> = self
+            .fake
+            .requests()
+            .into_iter()
+            .filter(|r| r.method != gh_fake::Method::Get)
+            .map(|r| (r.method, r.path))
+            .collect();
+        assert!(writes.is_empty(), "requests other than GET: {writes:?}");
+    }
+
+    /// The last row of the screen (the footer: notice, or `? help · q quit`), trimmed.
+    pub fn footer(&mut self) -> String {
+        self.screen()
+            .lines()
+            .last()
+            .unwrap_or_default()
+            .trim()
+            .to_owned()
+    }
+}
+
 /// Runs `prepare` with `env` and no arguments, and builds the application on a [`SIZE`] test terminal.
 fn new_ui(env: &TestEnv) -> Ui<TestBackend> {
     let (launch, _out, err) = launch(&[], env);

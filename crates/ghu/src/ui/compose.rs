@@ -1,5 +1,7 @@
-//! Writing, confirming and publishing a Comment (#8) or a Review (#10). Contract: ADR 0003 § 4 « Saisie et
-//! confirmation » and § 6.
+//! Writing, confirming and publishing a Comment (#8) or a Review (#10), and writing an Unpublished line comment
+//! (#18). Contract: ADR 0003 § 4 « Saisie et confirmation » and § 6; ADR 0004 § 6 « Saisie ».
+//!
+//! A Line comment has one phase, Writing: `Ctrl-S` keeps it in the PR's [`UnpublishedSet`], never publishes.
 //!
 //! Writing → Confirm → Publishing, answered by [`super::Outcome::CommentPosted`] or
 //! [`super::Outcome::ReviewPosted`]. Success: `Shared::pop(Some(Signal::Published))`. Nothing is sent before the Confirm phase has been answered with `y` or
@@ -18,6 +20,7 @@ use ratatui::widgets::{Block, Paragraph, Wrap};
 use super::keys::{self, Binding};
 use super::text::clean;
 use super::text_area::{TextArea, TextKey, wrap};
+use super::unpublished::{LineKey, UnpublishedSet};
 use super::{
     Draft, Flow, HelpRow, Notice, Outcome, RequestId, Shared, Signal, View, error_message,
 };
@@ -39,11 +42,10 @@ pub(crate) struct Target {
 pub(crate) enum Kind {
     /// A conversation Comment.
     Comment,
-    /// A Review with this Verdict; `None`: a Review without Verdict (`s`, event `COMMENT`; ADR 0004, T4).
+    /// A Review with this Verdict; `None`: a Review without Verdict (`s`, event `COMMENT`; ADR 0004 § 6).
     Review(Option<Verdict>),
-    /// An Unpublished line comment, kept in ghu, never published by this screen (ADR 0004 § 6, T4; its key is
+    /// An Unpublished line comment, kept in ghu, never published by this screen (ADR 0004 § 6; its key is
     /// given to `ComposeScreen::line_comment`).
-    #[expect(dead_code, reason = "ADR 0004: first built by T4 (#18)")]
     LineComment,
 }
 
@@ -116,7 +118,30 @@ const CONFIRM: [Binding<ConfirmAction>; 2] = [
     },
 ];
 
+/// The Writing keys of a Line comment: `Ctrl-S` keeps it (ADR 0004 § 6).
+const WRITING_LINE: [Binding<WritingAction>; 3] = [
+    Binding {
+        label: "Ctrl-S",
+        what: "Keep, publish later",
+        action: WritingAction::Publish,
+        keys: &[(KeyCode::Char('s'), KeyModifiers::CONTROL)],
+    },
+    Binding {
+        label: "Ctrl-E",
+        what: "Open $VISUAL / $EDITOR",
+        action: WritingAction::Edit,
+        keys: &[(KeyCode::Char('e'), KeyModifiers::CONTROL)],
+    },
+    Binding {
+        label: "Esc",
+        what: "Cancel (twice if text)",
+        action: WritingAction::Cancel,
+        keys: &[(KeyCode::Esc, KeyModifiers::NONE)],
+    },
+];
+
 const WRITING_HINT: &str = " Ctrl-S publish… · Ctrl-E editor · Esc cancel · F1 help";
+const WRITING_LINE_HINT: &str = " Ctrl-S keep · Ctrl-E editor · Esc cancel · F1 help";
 const CONFIRM_HINT: &str = " y / Enter publish · n / Esc back to the text";
 
 /// Whether GitHub may have created the text although the answer was not a clear success: no answer, an answer
@@ -146,6 +171,21 @@ const REVIEW_REFUSED: &str = "GitHub refused the review (422). If you started a 
      submit or delete it there; or the PR changed: press Esc, then r to refresh; the text comes back when you open \
      the review again.";
 
+/// Shown when GitHub refuses with a 422 a Review that carries at least one Line comment (ADR 0004 § 6).
+const LINE_REVIEW_REFUSED: &str = "GitHub refused the review (422). A commented line may no longer be in the PR, or you \
+     started a review on the website (pending review): press Esc, then r to refresh. Your line comments are kept (go \
+     back to the PR list to discard them); the text comes back when you open the review again.";
+
+/// `<path>:<line>`, or `<path>:<line> (removed line)` on the left side; the path cleaned.
+fn line_label(key: &LineKey) -> String {
+    let removed = if key.side == gh_client::Side::Left {
+        " (removed line)"
+    } else {
+        ""
+    };
+    format!("{}:{}{removed}", clean(&key.path), key.line)
+}
+
 /// The key of the global help (`?`, with or without Shift).
 fn is_help(key: KeyEvent) -> bool {
     key.code == KeyCode::Char('?')
@@ -162,6 +202,12 @@ pub(crate) struct ComposeScreen {
     esc_armed: bool,
     /// Why the last publication failed, drawn in red above the text until the next publication.
     error: Option<String>,
+    /// The Unpublished line comments of the PR: a Review publishes them all; a Line comment is kept there.
+    unpublished: UnpublishedSet,
+    /// Where the Line comment is written (`Kind::LineComment` only).
+    key: Option<LineKey>,
+    /// Line comments sent with the Review in flight (for the success notice).
+    sent: usize,
 }
 
 impl ComposeScreen {
@@ -170,14 +216,26 @@ impl ComposeScreen {
         match self.kind {
             Kind::Comment => "comment",
             Kind::Review(_) => "review",
-            Kind::LineComment => todo!("ADR 0004, T4 (#18)"),
+            Kind::LineComment => "line comment",
         }
     }
 
-    /// Opened by `c`, `a` or `x` on the detail, only when `pr_detail::actions` allows it. No request at opening.
-    /// `draft`: the text kept for this `kind` (`Signal::Kept`), put in the field with the cursor at the end and
-    /// no message; `None`: an empty field.
-    pub(crate) fn new(target: Target, kind: Kind, draft: Option<String>) -> Self {
+    /// Opened by `c`, `a` or `x` on the detail, or `s` on the detail or the Diff, only when
+    /// `pr_detail::actions` allows it. No request at opening. `draft`: the text kept for this `kind`
+    /// (`Signal::Kept`), put in the field with the cursor at the end and no message; `None`: an empty field.
+    /// `unpublished` is the PR's set: a Review takes its comments and commit from it (`commit()`, else
+    /// `target.head`) and clears it after success. `Kind::LineComment` is refused here (`debug_assert`; use
+    /// [`ComposeScreen::line_comment`]).
+    pub(crate) fn new(
+        target: Target,
+        kind: Kind,
+        draft: Option<String>,
+        unpublished: UnpublishedSet,
+    ) -> Self {
+        debug_assert!(
+            kind != Kind::LineComment,
+            "a Line comment is opened by ComposeScreen::line_comment"
+        );
         let mut text = TextArea::new();
         if let Some(draft) = draft {
             text.paste(&draft);
@@ -189,6 +247,38 @@ impl ComposeScreen {
             phase: Phase::Writing,
             esc_armed: false,
             error: None,
+            unpublished,
+            key: None,
+            sent: 0,
+        }
+    }
+
+    /// Writes the Unpublished line comment at `key`, written on `target.head` (the Diff's head), starting from its
+    /// current text if any (put in the field with the cursor at the end). Never publishes.
+    pub(crate) fn line_comment(target: Target, key: LineKey, unpublished: UnpublishedSet) -> Self {
+        let mut text = TextArea::new();
+        if let Some(current) = unpublished.text(&key) {
+            text.paste(&current);
+        }
+        Self {
+            target,
+            kind: Kind::LineComment,
+            text,
+            phase: Phase::Writing,
+            esc_armed: false,
+            error: None,
+            unpublished,
+            key: Some(key),
+            sent: 0,
+        }
+    }
+
+    /// The Writing keys of this kind.
+    fn writing_table(&self) -> &'static [Binding<WritingAction>] {
+        if self.kind == Kind::LineComment {
+            &WRITING_LINE
+        } else {
+            &WRITING
         }
     }
 
@@ -197,7 +287,10 @@ impl ComposeScreen {
         if self.text.key(key, shared) == TextKey::Handled {
             return Flow::Handled;
         }
-        match keys::lookup(&WRITING, key) {
+        match keys::lookup(self.writing_table(), key) {
+            Some(WritingAction::Publish) if self.kind == Kind::LineComment => {
+                self.keep_line(shared)
+            }
             Some(WritingAction::Publish) => self.check_text(shared),
             Some(WritingAction::Cancel) if self.error.is_some() => self.close_keeping_text(shared),
             Some(WritingAction::Cancel) => {
@@ -233,6 +326,60 @@ impl ComposeScreen {
         })));
     }
 
+    /// Ctrl-S on a Line comment: kept in the set (or removed by a blank text), never sent.
+    fn keep_line(&mut self, shared: &mut Shared) {
+        let Some(key) = self.key.clone() else {
+            // Cannot happen (line_comment always sets the key); stay safe.
+            shared.pop(None);
+            return;
+        };
+        match MessageBody::new(&self.text.text()) {
+            Ok(body) => match self.unpublished.put(key, body, &self.target.head) {
+                Ok(()) => {
+                    shared.notify(Notice::Info(
+                        "Line comment saved, not published yet.".to_owned(),
+                    ));
+                    shared.pop(None);
+                }
+                Err(stale) => shared.notify(Notice::Error(stale.message())),
+            },
+            Err(Error::InvalidBody {
+                problem: BodyProblem::Blank,
+            }) => {
+                // A blank text removes the comment at this key; without one, it is refused like any blank text.
+                if self.unpublished.remove(&key) {
+                    shared.notify(Notice::Info("Line comment removed.".to_owned()));
+                    shared.pop(None);
+                } else {
+                    Self::refuse(
+                        &Error::InvalidBody {
+                            problem: BodyProblem::Blank,
+                        },
+                        shared,
+                    );
+                }
+            }
+            Err(error) => Self::refuse(&error, shared),
+        }
+    }
+
+    /// The notice of a text that cannot be published: blank (`Write a text first.`), too long, or another
+    /// problem.
+    fn refuse(error: &Error, shared: &mut Shared) {
+        let message = match error {
+            Error::InvalidBody {
+                problem: BodyProblem::Blank,
+            } => "Write a text first.".to_owned(),
+            Error::InvalidBody {
+                problem: BodyProblem::TooLong { chars },
+            } => format!(
+                "The text is too long: {chars} characters (GitHub allows {MAX_BODY_CHARS})."
+            ),
+            other => error_message("check the text", other),
+        };
+        shared.notify(Notice::Error(message));
+    }
+
     /// Ctrl-S: the text must be publishable, then the user is asked to confirm.
     fn check_text(&mut self, shared: &mut Shared) {
         match MessageBody::new(&self.text.text()) {
@@ -248,13 +395,10 @@ impl ComposeScreen {
             }
             Err(Error::InvalidBody {
                 problem: BodyProblem::Blank,
-            }) => shared.notify(Notice::Error("Write a text first.".to_owned())),
-            Err(Error::InvalidBody {
-                problem: BodyProblem::TooLong { chars },
-            }) => shared.notify(Notice::Error(format!(
-                "The text is too long: {chars} characters (GitHub allows {MAX_BODY_CHARS})."
-            ))),
-            Err(other) => shared.notify(Notice::Error(error_message("check the text", &other))),
+            }) if self.kind == Kind::Review(None) => shared.notify(Notice::Error(
+                "A review without verdict needs a text.".to_owned(),
+            )),
+            Err(other) => Self::refuse(&other, shared),
         }
     }
 
@@ -306,19 +450,31 @@ impl ComposeScreen {
                     (Some(Verdict::RequestChanges), Some(body)) => {
                         ReviewRequest::RequestChanges { body }
                     }
-                    (None, _) => todo!("ADR 0004, T4 (#18)"),
+                    (None, Some(body)) => ReviewRequest::Comment { body },
                     (Some(Verdict::RequestChanges), None) => {
                         // Cannot happen (Ctrl-S refuses a blank text); stay safe.
                         self.phase = Phase::Writing;
                         self.error = Some("Request changes needs a text.".to_owned());
                         return;
                     }
+                    (None, None) => {
+                        // Cannot happen (Ctrl-S refuses a blank text); stay safe.
+                        self.phase = Phase::Writing;
+                        self.error = Some("A review without verdict needs a text.".to_owned());
+                        return;
+                    }
                 };
-                let head = self.target.head.clone();
+                // Every Unpublished line comment goes with the Review, on the commit it was written on.
+                let comments = self.unpublished.to_publish();
+                let head = self
+                    .unpublished
+                    .commit()
+                    .unwrap_or_else(|| self.target.head.clone());
+                self.sent = comments.len();
                 shared.spawn(async move {
                     Outcome::ReviewPosted(
                         client
-                            .post_review(&repo, number, &head, &request, &[])
+                            .post_review(&repo, number, &head, &request, &comments)
                             .await,
                     )
                 })
@@ -329,7 +485,11 @@ impl ComposeScreen {
                 self.error = Some("Write a text first.".to_owned());
                 return;
             }
-            (Kind::LineComment, _) => todo!("ADR 0004, T4 (#18)"),
+            (Kind::LineComment, _) => {
+                // Cannot happen (a Line comment has no Confirm phase: Ctrl-S keeps it); stay safe.
+                self.phase = Phase::Writing;
+                return;
+            }
         };
         self.phase = Phase::Publishing(id);
     }
@@ -362,7 +522,12 @@ impl ComposeScreen {
             Constraint::Min(0),
         ])
         .areas(area);
-        frame.render_widget(Line::from(WRITING_HINT), hint);
+        let hint_text = if self.kind == Kind::LineComment {
+            WRITING_LINE_HINT
+        } else {
+            WRITING_HINT
+        };
+        frame.render_widget(Line::from(hint_text), hint);
         if let Some(message) = &self.error {
             frame.render_widget(
                 Paragraph::new(format!(" {message}"))
@@ -389,7 +554,7 @@ impl ComposeScreen {
             match self.kind {
                 Kind::Comment => "Comment",
                 Kind::Review(_) => "Review",
-                Kind::LineComment => todo!("ADR 0004, T4 (#18)"),
+                Kind::LineComment => "Line comment",
             },
             self.target.repo,
             self.target.number
@@ -403,8 +568,15 @@ impl ComposeScreen {
             lines.push(Line::from(match verdict {
                 Some(Verdict::Approve) => " Verdict: Approve",
                 Some(Verdict::RequestChanges) => " Verdict: Request changes",
-                None => todo!("ADR 0004, T4 (#18)"),
+                None => " Verdict: none",
             }));
+            // What else the Review publishes: every Unpublished line comment of the PR.
+            lines.extend(
+                self.unpublished
+                    .confirm_lines()
+                    .into_iter()
+                    .map(|line| Line::from(format!(" {line}"))),
+            );
         }
         lines.push(Line::from(""));
         lines.push(Line::from(" Text:"));
@@ -440,13 +612,18 @@ impl ComposeScreen {
 }
 
 impl View for ComposeScreen {
-    /// `<owner/name> · #<n> · Comment`, `… · Review: Approve` or `… · Review: Request changes`.
+    /// `<owner/name> · #<n> · Comment`, `… · Review: Approve`, `… · Review: Request changes`, `… · Review: no
+    /// verdict`, or `… · Line comment · <path>:<line>` (`… (removed line)` on the left side).
     fn title(&self) -> String {
-        let what = match self.kind {
-            Kind::Comment => "Comment",
-            Kind::Review(Some(Verdict::Approve)) => "Review: Approve",
-            Kind::Review(Some(Verdict::RequestChanges)) => "Review: Request changes",
-            Kind::Review(None) | Kind::LineComment => todo!("ADR 0004, T4 (#18)"),
+        let what = match (self.kind, &self.key) {
+            (Kind::Comment, _) => "Comment".to_owned(),
+            (Kind::Review(Some(Verdict::Approve)), _) => "Review: Approve".to_owned(),
+            (Kind::Review(Some(Verdict::RequestChanges)), _) => {
+                "Review: Request changes".to_owned()
+            }
+            (Kind::Review(None), _) => "Review: no verdict".to_owned(),
+            (Kind::LineComment, Some(key)) => format!("Line comment · {}", line_label(key)),
+            (Kind::LineComment, None) => "Line comment".to_owned(),
         };
         format!("{} · {} · {what}", self.target.repo, self.target.number)
     }
@@ -454,7 +631,7 @@ impl View for ComposeScreen {
     fn help(&self) -> Vec<HelpRow> {
         match self.phase {
             Phase::Publishing(_) => Vec::new(),
-            Phase::Writing => keys::help_rows(&WRITING),
+            Phase::Writing => keys::help_rows(self.writing_table()),
             Phase::Confirm => keys::help_rows(&CONFIRM),
         }
     }
@@ -498,12 +675,15 @@ impl View for ComposeScreen {
                 shared.pop(Some(Signal::Published));
             }
             Outcome::ReviewPosted(Ok(_)) => {
-                let verdict = match self.kind {
-                    Kind::Review(Some(Verdict::RequestChanges)) => "Request changes",
-                    Kind::Review(None) => todo!("ADR 0004, T4 (#18)"),
-                    _ => "Approve",
+                // Published: the Line comments sent with it are no longer unpublished.
+                self.unpublished.clear();
+                let what = match self.kind {
+                    Kind::Review(Some(Verdict::RequestChanges)) => "Request changes".to_owned(),
+                    Kind::Review(None) if self.sent == 1 => "1 line comment".to_owned(),
+                    Kind::Review(None) => format!("{} line comments", self.sent),
+                    _ => "Approve".to_owned(),
                 };
-                shared.notify(Notice::Info(format!("Review published: {verdict}.")));
+                shared.notify(Notice::Info(format!("Review published: {what}.")));
                 shared.pop(Some(Signal::Published));
             }
             Outcome::CommentPosted(Err(error)) | Outcome::ReviewPosted(Err(error))
@@ -517,8 +697,13 @@ impl View for ComposeScreen {
                 self.failed(maybe_published(self.what()));
             }
             Outcome::ReviewPosted(Err(Error::Unprocessable { .. })) => {
-                tracing::warn!("GitHub refused the review (422)");
-                self.failed(REVIEW_REFUSED.to_owned());
+                tracing::warn!(line_comments = self.sent, "GitHub refused the review (422)");
+                let message = if self.sent > 0 {
+                    LINE_REVIEW_REFUSED
+                } else {
+                    REVIEW_REFUSED
+                };
+                self.failed(message.to_owned());
             }
             Outcome::ReviewPosted(Err(error)) => {
                 tracing::warn!(%error, "publishing the review failed");
@@ -567,6 +752,7 @@ mod tests {
             },
             kind,
             None,
+            UnpublishedSet::new(),
         )
     }
 
@@ -628,10 +814,12 @@ mod tests {
         assert!(WRITING_HINT.contains("F1 help"));
         assert!(!keys::uses_reserved_key(&WRITING));
         assert!(!keys::uses_reserved_key(&CONFIRM));
+        assert!(!keys::uses_reserved_key(&WRITING_LINE));
         for kind in [
             Kind::Comment,
             Kind::Review(Some(Verdict::Approve)),
             Kind::Review(Some(Verdict::RequestChanges)),
+            Kind::Review(None),
         ] {
             let mut compose = screen(kind);
             for phase in [Phase::Writing, Phase::Confirm] {
@@ -798,6 +986,7 @@ mod tests {
             screen(Kind::Comment).target,
             Kind::Comment,
             Some("kept\ntext".to_owned()),
+            UnpublishedSet::new(),
         );
         assert_eq!(compose.text.text(), "kept\ntext");
         assert!(compose.error.is_none() && !compose.esc_armed);
@@ -903,6 +1092,7 @@ mod tests {
             },
             Kind::Comment,
             Some("body".to_owned()),
+            UnpublishedSet::new(),
         );
         compose.phase = Phase::Confirm;
         let screen = confirm_drawn(&compose, 40, 14);
@@ -971,12 +1161,110 @@ mod tests {
             (Kind::Review(Some(Verdict::Approve)), true),
             (Kind::Review(Some(Verdict::RequestChanges)), false),
             (Kind::Comment, false),
+            (Kind::Review(None), false),
         ] {
             let mut shared = test_shared();
             let mut compose = screen(kind);
             compose.key(ctrl_s, &mut shared);
             assert_eq!(compose.phase == Phase::Confirm, confirms, "{kind:?}");
         }
+        let mut shared = test_shared();
+        let mut compose = screen(Kind::Review(None));
+        compose.key(ctrl_s, &mut shared);
+        assert_eq!(
+            shared.notice,
+            Some(Notice::Error(
+                "A review without verdict needs a text.".to_owned()
+            ))
+        );
+    }
+
+    /// A Line comment screen on `side` line 7 of `src/a.rs`, written on the head of [`screen`], in `set`.
+    fn line_screen(side: gh_client::Side, set: &UnpublishedSet) -> ComposeScreen {
+        let key = LineKey {
+            path: "src/a.rs".to_owned(),
+            side,
+            line: std::num::NonZeroU32::new(7).expect("line"),
+        };
+        ComposeScreen::line_comment(screen(Kind::Comment).target, key, set.clone())
+    }
+
+    #[test]
+    fn titles_of_a_review_without_verdict_and_of_a_line_comment() {
+        assert_eq!(
+            screen(Kind::Review(None)).title(),
+            "alice/notes · #1 · Review: no verdict"
+        );
+        let set = UnpublishedSet::new();
+        assert_eq!(
+            line_screen(gh_client::Side::Right, &set).title(),
+            "alice/notes · #1 · Line comment · src/a.rs:7"
+        );
+        assert_eq!(
+            line_screen(gh_client::Side::Left, &set).title(),
+            "alice/notes · #1 · Line comment · src/a.rs:7 (removed line)"
+        );
+    }
+
+    #[test]
+    fn a_line_comment_has_its_own_help_and_never_reaches_the_confirmation() {
+        let set = UnpublishedSet::new();
+        let mut compose = line_screen(gh_client::Side::Right, &set);
+        let rows = compose.help();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(
+            (rows[0].label, rows[0].what),
+            ("Ctrl-S", "Keep, publish later")
+        );
+        for row in rows {
+            assert!(row.label.chars().count() <= 8 && row.what.chars().count() <= 26);
+        }
+        let mut shared = test_shared();
+        compose.paste("kept", &mut shared);
+        compose.key(
+            KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL),
+            &mut shared,
+        );
+        assert_eq!(compose.phase, Phase::Writing);
+        assert_eq!(shared.popped, Some(None), "closed without a signal");
+        assert_eq!(set.len(), 1);
+        assert_eq!(set.commit(), Some(compose.target.head.clone()));
+    }
+
+    #[test]
+    fn a_line_comment_on_a_stale_set_is_refused_and_the_screen_stays() {
+        let set = UnpublishedSet::new();
+        let other = CommitSha::parse(&"b".repeat(40)).expect("sha");
+        let key = LineKey {
+            path: "b.rs".to_owned(),
+            side: gh_client::Side::Right,
+            line: std::num::NonZeroU32::new(1).expect("line"),
+        };
+        set.put(key, MessageBody::new("old").expect("text"), &other)
+            .expect("put");
+        let mut compose = line_screen(gh_client::Side::Right, &set);
+        let mut shared = test_shared();
+        compose.paste("new", &mut shared);
+        compose.key(
+            KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL),
+            &mut shared,
+        );
+        assert_eq!(shared.popped, None);
+        assert_eq!(
+            shared.notice,
+            Some(Notice::Error(
+                crate::ui::unpublished::Stale { count: 1 }.message()
+            ))
+        );
+        assert_eq!(set.len(), 1);
+    }
+
+    #[test]
+    fn the_422_message_of_a_review_with_line_comments_is_exact() {
+        assert_eq!(
+            LINE_REVIEW_REFUSED,
+            "GitHub refused the review (422). A commented line may no longer be in the PR, or you started a review on the website (pending review): press Esc, then r to refresh. Your line comments are kept (go back to the PR list to discard them); the text comes back when you open the review again."
+        );
     }
 
     #[tokio::test]

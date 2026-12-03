@@ -4,10 +4,11 @@
 
 use gh_client::{
     Anchor, ApiBase, BodyProblem, Client, CommitSha, Error, FileStatus, Mergeable, MessageBody,
-    PrNumber, PrState, RepoName, ReviewRequest, ReviewState, Side, Token,
+    NewLineComment, PrNumber, PrState, RepoName, ReviewRequest, ReviewState, Side, Token,
 };
 use gh_fake::{FakeGitHub, IssueComment, Method, PullFile, PullReview, State};
 use gh_fake::{PullState, ReviewState as FakeReviewState};
+use std::num::NonZeroU32;
 
 const SECRET: &str = "ghp_TopSecretValue0123456789";
 
@@ -805,4 +806,151 @@ async fn every_error_of_the_seven_routes_hides_the_token() {
             .is_empty()
     }));
     let _ = client;
+}
+
+/// PR 2 of alice/notes with two files: one with an added line (RIGHT 1-2), one with removed lines (LEFT 1-2).
+fn two_file_pr(state: &mut State) {
+    let pull = state.pull_mut("alice", "notes", 2).expect("pull");
+    pull.files = vec![
+        PullFile::modified("docs/guide.md", "@@ -0,0 +1,2 @@\n+# Guide\n+Start here.\n"),
+        PullFile::modified(
+            "scripts/export.sh",
+            "@@ -1,2 +0,0 @@\n-#!/bin/sh\n-echo export\n",
+        ),
+    ];
+}
+
+fn line_comment(path: &str, side: Side, line: u32, text: &str) -> NewLineComment {
+    NewLineComment::new(path, side, NonZeroU32::new(line).expect("line"), body(text))
+}
+
+#[tokio::test]
+async fn a_comment_review_with_line_comments_on_two_files_is_read_back() {
+    let (fake, client) = start(two_file_pr).await;
+    let target = repo("alice/notes");
+    let sha = head_sha(&fake, "alice/notes", 2);
+    let comments = [
+        line_comment("docs/guide.md", Side::Right, 2, "Nice intro"),
+        line_comment("scripts/export.sh", Side::Left, 1, "Why remove this?"),
+    ];
+    let review = client
+        .post_review(
+            &target,
+            pr(2),
+            &sha,
+            &ReviewRequest::Comment {
+                body: body("Two remarks"),
+            },
+            &comments,
+        )
+        .await
+        .expect("comment review");
+    assert_eq!(review.body.as_deref(), Some("Two remarks"));
+
+    let read = client.line_comments(&target, pr(2)).await.expect("read");
+    assert_eq!(read.len(), 2);
+    let expected = [
+        ("docs/guide.md", Side::Right, 2, "Nice intro"),
+        ("scripts/export.sh", Side::Left, 1, "Why remove this?"),
+    ];
+    for (got, (path, side, line, text)) in read.iter().zip(expected) {
+        assert_eq!(got.path, path);
+        assert_eq!(
+            got.anchor,
+            Anchor::Line {
+                side,
+                line: NonZeroU32::new(line).expect("line")
+            }
+        );
+        assert_eq!(got.body, text);
+        assert_eq!(got.review_id, Some(review.id));
+    }
+    assert_ne!(read[0].id, read[1].id);
+
+    // What the fake received: the documented body, entries in order, LEFT for the removed line.
+    let sent = posts(&fake);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(
+        sent[0].body,
+        Some(serde_json::json!({
+            "event": "COMMENT", "body": "Two remarks", "commit_id": sha.as_str(),
+            "comments": [
+                { "path": "docs/guide.md", "side": "RIGHT", "line": 2, "body": "Nice intro" },
+                { "path": "scripts/export.sh", "side": "LEFT", "line": 1, "body": "Why remove this?" }
+            ]
+        }))
+    );
+}
+
+#[tokio::test]
+async fn a_line_outside_the_patch_is_unprocessable_and_nothing_is_stored() {
+    let (fake, client) = start(two_file_pr).await;
+    let target = repo("alice/notes");
+    let sha = head_sha(&fake, "alice/notes", 2);
+    // Each fault is refused: a line past the patch, the wrong side for the line, an unknown path.
+    let faulty = [
+        (
+            line_comment("docs/guide.md", Side::Right, 99, "x"),
+            "Line could not be resolved",
+        ),
+        (
+            line_comment("docs/guide.md", Side::Left, 1, "x"),
+            "Line could not be resolved",
+        ),
+        (
+            line_comment("nope.md", Side::Right, 1, "x"),
+            "Path could not be resolved",
+        ),
+    ];
+    for (bad, expected) in faulty {
+        // A valid first entry proves the whole Review is refused, not just the bad entry.
+        let comments = [line_comment("docs/guide.md", Side::Right, 1, "ok"), bad];
+        let message = unprocessable(
+            client
+                .post_review(
+                    &target,
+                    pr(2),
+                    &sha,
+                    &ReviewRequest::Comment { body: body("r") },
+                    &comments,
+                )
+                .await,
+        );
+        assert!(message.contains(expected), "{expected}: {message}");
+    }
+    assert!(
+        client
+            .line_comments(&target, pr(2))
+            .await
+            .expect("read")
+            .is_empty()
+    );
+    assert!(client.reviews(&target, pr(2)).await.expect("r").is_empty());
+}
+
+#[tokio::test]
+async fn an_unknown_commit_id_is_unprocessable() {
+    let (fake, client) = start(two_file_pr).await;
+    let target = repo("alice/notes");
+    let unknown = CommitSha::parse(&"ab".repeat(20)).expect("sha");
+    let message = unprocessable(
+        client
+            .post_review(
+                &target,
+                pr(2),
+                &unknown,
+                &ReviewRequest::Comment { body: body("r") },
+                &[line_comment("docs/guide.md", Side::Right, 1, "x")],
+            )
+            .await,
+    );
+    assert!(message.contains("commit_id"), "{message}");
+    assert!(
+        client
+            .line_comments(&target, pr(2))
+            .await
+            .expect("read")
+            .is_empty()
+    );
+    assert_eq!(posts(&fake).len(), 1);
 }

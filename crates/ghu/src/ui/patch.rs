@@ -37,13 +37,6 @@ impl PatchLine {
     /// Where ghu writes a Line comment on this line: `Removed` → (`Left`, left); `Added` → (`Right`, right);
     /// `Context` → (`Right`, right) (GitHub's doc: RIGHT for context lines). `None` for `Hunk` and `Other`.
     /// Pure, never panics.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "read when a Line comment is written on a line, which the Diff does not do yet"
-        )
-    )]
     pub(crate) fn anchor(self) -> Option<(Side, NonZeroU32)> {
         match self {
             Self::Removed { left } => Some((Side::Left, left)),

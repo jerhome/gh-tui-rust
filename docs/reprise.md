@@ -1,6 +1,6 @@
 # Point de reprise (versionné)
 
-Mis à jour le 2026-12-03 17:38.
+Mis à jour le 2026-12-03 18:23.
 
 ## État
 
@@ -19,6 +19,14 @@ Mis à jour le 2026-12-03 17:38.
   c Comment, confirmation, publication sur le faux).
 
 ## Prochaine action
+
+**2026-12-03 18:23 : #18 (T4) FERMÉ, fusionné dans `main`.** Premier parcours complet : `c` dans le Diff → Unpublished
+line comment (`Ctrl-S`), `s` → Review sans Verdict avec `comments[]`, une seule requête. Fait en quatre lots
+(T4-fake ‖ T4-client, aller-retour `qa`, T4-tui opus) ; relecture d'office réseau OK (2 mineurs corrigés),
+`qa` OK (614 tests ×2, mutations sur OVH), relectures Standards (5 mineurs corrigés) et Spec OK. Écarts et consignes
+pour T6 et T8 : note de #18 dans l'ADR 0004 (§ Lots). **Prochaine action (par l'utilisateur)** : vague 5,
+`/mattpocock-skills:implement` #19 (T5), #20 (T6), #21 (T7), #22 (T8), fichiers disjoints (un worktree chacun).
+Compilations en parallèle : la 2e sur OVH (`~/.local/bin/ovh-gh.sh`, demande de l'utilisateur du 2026-12-03).
 
 **2026-12-03 17:38 : #23 (T9) FERMÉ, fusionné dans `main`.** Conversation du détail : Reviews faites de Line comments
 affichées avec leur compte (`· <k> line comments`), échec seul de la route : message rouge, Reviews filtrées comme en

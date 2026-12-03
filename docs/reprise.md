@@ -1,6 +1,6 @@
 # Point de reprise (versionné)
 
-Mis à jour le 2026-12-03 19:13.
+Mis à jour le 2026-12-03 19:18.
 
 ## État
 
@@ -19,6 +19,10 @@ Mis à jour le 2026-12-03 19:13.
   c Comment, confirmation, publication sur le faux).
 
 ## Prochaine action
+
+**2026-12-03 19:18 : #21 (T7) FERMÉ, fusionné dans `main`.** Question `Discard <n> unpublished line comments? y / n` sur `q`
+et sur le retour depuis le détail ; `qa` OK (OVH), relectures OK (mineurs corrigés, doublon avec T6 réglé) ; note de
+#21 dans l'ADR. Reste en vague 5 : #22 (T8, wt22), puis #24 (T10).
 
 **2026-12-03 19:13 : #20 (T6) FERMÉ, fusionné dans `main`.** Notice « Review published: Approve, <n> line comments. »,
 libellé unique du Verdict ; `qa` OK (672 ×2), relectures Standards et Spec OK (mineurs corrigés) ; note de #20 dans

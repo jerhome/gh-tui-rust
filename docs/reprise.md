@@ -1,6 +1,6 @@
 # Point de reprise (versionné)
 
-Mis à jour le 2026-12-03 19:40.
+Mis à jour le 2026-12-03 20:08.
 
 ## État
 
@@ -19,6 +19,11 @@ Mis à jour le 2026-12-03 19:40.
   c Comment, confirmation, publication sur le faux).
 
 ## Prochaine action
+
+**2026-12-03 20:08 : `v0.2.0-rc.1` PUBLIÉE** (pré-release, tag sur 866caec, exécution Release 47180631037 ; CI verte 3 OS ;
+`ghu` Linux SHA-256 411219f2…4fc4884d, glibc 2.34 au plus). **Essai réel à faire par l'utilisateur** : fiche
+<https://claude.ai/artifact/NhsH4atqePpek9YVHAphSV> (db, collection `essais` ; Claude la lit sans y écrire), d'après
+`docs/guide-essai-0.2.md`. Ensuite : défauts → corrections et `rc.2` ; sinon tag `v0.2.0` sur 866caec (job `promote`).
 
 **2026-12-03 19:40 : #24 (T10) FERMÉ : les 10 tickets de la 0.2 sont fermés (spec #14).** Aide (curseur, `c`, `s`) testée,
 largeur d'aide 25 (ADR 0003 et 0004 amendées), README à jour, `docs/guide-essai-0.2.md` (10 vérifications, compte

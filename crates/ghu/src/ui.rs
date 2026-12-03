@@ -39,7 +39,7 @@ use ratatui::layout::Rect;
 use tokio::sync::mpsc;
 
 use crate::editor::{EditRequest, EditorError, EditorVars};
-use crate::{Context, KeyEvent};
+use crate::{Context, KeyCode, KeyEvent, KeyModifiers};
 
 pub(crate) use keys::HelpRow;
 
@@ -80,6 +80,18 @@ pub(crate) struct App {
     pub(crate) help: bool,
     pub(crate) finished: bool,
     pub(crate) spinner: usize,
+    /// The question asked before an exit that would drop Unpublished line comments (ADR 0004 § 6, T7): what
+    /// `y` will do. While it is `Some`, the footer shows it and `y`, `n` and `Esc` are the only keys.
+    pub(crate) confirm: Option<Exit>,
+}
+
+/// An exit that `y` carries out once the user agreed to drop the Unpublished line comments.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Exit {
+    /// Quit the application (`q`).
+    Quit,
+    /// Close the top screen, which owns the Unpublished line comments (`Esc` on the PR detail).
+    Back,
 }
 
 /// Identifies one background request, so its answer reaches the screen that asked for it, and only if that screen
@@ -278,7 +290,8 @@ pub(crate) trait View {
     /// Called when the help opens over this screen (any key but `Esc` cancels a pending double `Esc`, ADR 0003).
     fn help_opened(&mut self) {}
 
-    /// Handles a key press. Not called for `Ctrl-C`, nor while the help is shown.
+    /// Handles a key press. Not called for `Ctrl-C`, nor while the help is shown, nor while a confirmation question
+    /// is pending (only `y`, `n` and `Esc` act then, in `App`).
     fn key(&mut self, key: KeyEvent, shared: &mut Shared) -> Flow;
 
     /// Inserts pasted text in the focused field; called only while [`View::editing`].
@@ -298,10 +311,6 @@ pub(crate) trait View {
     /// owns them (the Diff and the compose screens borrow the same set and answer 0, so the sum over the stack
     /// counts each once). Used by `App` to confirm before `q` or a Back that would close the owner (§ 6, T7).
     /// Default: 0.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "ADR 0004: first called by App in T7 (#21)")
-    )]
     fn unpublished(&self) -> usize {
         0
     }
@@ -344,6 +353,7 @@ impl<B: Backend> Ui<B> {
             help: false,
             finished: false,
             spinner: 0,
+            confirm: None,
         };
         Self { terminal, app }
     }
@@ -437,20 +447,29 @@ impl App {
             .as_ref()
     }
 
-    /// Key dispatch (ADR 0002): `Ctrl-C` quits from anywhere; any key clears the notice; while the help is shown
-    /// only `?`/`F1`, `Esc` (close) and `q` (quit, unless the screen has a text in progress) act; `F1` opens it from any screen; while the top screen is editing, it gets every key; otherwise
-    /// the top screen first, then the global table if it returned [`Flow::Ignored`].
+    /// Key dispatch (ADR 0002): `Ctrl-C` quits from anywhere; any key clears the notice; a pending confirmation
+    /// question (ADR 0004 § 6, T7) comes before the help and everything else: only `y`, `n` and `Esc` act then
+    /// ([`App::answer`]); while the help is shown only `?`/`F1`, `Esc` (close) and `q` (quit, unless the screen
+    /// has a text in progress) act; `F1` opens it from any screen; while the top screen is editing, it gets every
+    /// key; otherwise the top screen first, then the global table if it returned [`Flow::Ignored`].
     fn key(&mut self, key: KeyEvent) {
         if keys::is_ctrl_c(key) {
             self.finished = true;
             return;
         }
         self.shared.notice = None;
+        if let Some(exit) = self.confirm {
+            self.answer(exit, key);
+            return;
+        }
         if self.help {
             match keys::lookup(&keys::GLOBAL, key) {
                 // A text in progress is never thrown away by a stray `q` (only `Ctrl-C` quits then).
                 Some(keys::Global::Quit) if self.top().text_in_progress() => {}
-                Some(keys::Global::Quit) => self.finished = true,
+                Some(keys::Global::Quit) => {
+                    self.help = false;
+                    self.exit(Exit::Quit);
+                }
                 Some(keys::Global::ToggleHelp | keys::Global::Back) => self.help = false,
                 None => {}
             }
@@ -470,13 +489,52 @@ impl App {
             Flow::Push(view) => self.shared.pushed.insert(0, view),
             Flow::Ignored if editing => {}
             Flow::Ignored => match keys::lookup(&keys::GLOBAL, key) {
-                Some(keys::Global::Quit) => self.finished = true,
+                Some(keys::Global::Quit) => self.exit(Exit::Quit),
                 Some(keys::Global::ToggleHelp) => self.open_help(),
-                Some(keys::Global::Back) => self.pop(),
+                Some(keys::Global::Back) => self.exit(Exit::Back),
                 None => {}
             },
         }
         self.settle();
+    }
+
+    /// How many Unpublished line comments `exit` would drop: all those of the stack for a quit, those of the top
+    /// screen for a Back (the Diff and the compose screens own none, so leaving them never asks).
+    pub(crate) fn at_risk(&self, exit: Exit) -> usize {
+        match exit {
+            Exit::Quit => self.stack.iter().map(|view| view.unpublished()).sum(),
+            Exit::Back => self.top().unpublished(),
+        }
+    }
+
+    /// Carries out `exit`, or asks first when it would drop Unpublished line comments.
+    fn exit(&mut self, exit: Exit) {
+        if self.at_risk(exit) > 0 {
+            self.confirm = Some(exit);
+        } else {
+            self.carry_out(exit);
+        }
+    }
+
+    fn carry_out(&mut self, exit: Exit) {
+        match exit {
+            Exit::Quit => self.finished = true,
+            Exit::Back => self.pop(),
+        }
+    }
+
+    /// A key while the question is shown: `y` carries out the exit, `n` and `Esc` cancel, anything else (the
+    /// help keys included) does nothing.
+    fn answer(&mut self, exit: Exit, key: KeyEvent) {
+        let plain = key.modifiers == KeyModifiers::NONE;
+        match key.code {
+            KeyCode::Char('y') if plain => {
+                self.confirm = None;
+                self.carry_out(exit);
+            }
+            KeyCode::Char('n') | KeyCode::Esc if plain => self.confirm = None,
+            _ => {}
+        }
     }
 
     fn open_help(&mut self) {
@@ -533,7 +591,7 @@ impl App {
     }
 
     fn paste(&mut self, text: &str) {
-        if self.help {
+        if self.help || self.confirm.is_some() {
             return;
         }
         let top = self.stack.last_mut().expect("the stack is never empty");
@@ -575,6 +633,10 @@ impl App {
         }
         self.shared.popped = top_pop;
         self.settle();
+        // A result may have emptied the set (a Review published): the question has no object any more.
+        if self.confirm.is_some_and(|exit| self.at_risk(exit) == 0) {
+            self.confirm = None;
+        }
     }
 }
 
@@ -623,8 +685,6 @@ pub(crate) fn error_message(action: &str, error: &gh_client::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::KeyCode;
-    use ratatui::crossterm::event::KeyModifiers;
 
     /// A screen that asks for another one with [`Shared::push`] when a key is pressed.
     struct Pusher;
@@ -707,6 +767,7 @@ mod tests {
             help: false,
             finished: false,
             spinner: 0,
+            confirm: None,
         }
     }
 

@@ -12,8 +12,10 @@
 //! One version per set: every comment of a set was written on the same commit ([`UnpublishedSet::commit`]), set
 //! by the first one and forgotten when the set becomes empty; [`UnpublishedSet::put`] refuses another one.
 //!
-//! When the PR changed since the comments were written (`UnpublishedSet::changed`), `banner`, `stale_in_file` and
-//! the changed-PR line of `confirm_lines` say so (T8, #22).
+//! When the PR changed since the comments were written (`UnpublishedSet::changed`: the latest seen head differs
+//! from their commit), `banner`, `detail_lines` (which ends with the banner) and the changed-PR line of
+//! `confirm_lines` say so (T8, #22). `stale_in_file` does not read the seen head: it compares the commit of the
+//! comments with the head given by the caller (the Diff's own).
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -181,7 +183,7 @@ fn banner_line(count: usize) -> Line<'static> {
 }
 
 /// `1 <one>` or `<n> <many>`.
-fn plural(n: usize, one: &str, many: &str) -> String {
+pub(crate) fn plural(n: usize, one: &str, many: &str) -> String {
     if n == 1 {
         format!("1 {one}")
     } else {
@@ -629,16 +631,16 @@ mod tests {
         let set = UnpublishedSet::new();
         set.put(key("a.rs", Side::Right, 1), body("one"), &sha('a'))
             .expect("put");
-        let text = |lines: Vec<Line<'static>>| -> Vec<String> {
-            lines.iter().map(ToString::to_string).collect()
-        };
-        assert_eq!(text(set.detail_lines()), ["1 unpublished line comment"]);
+        assert_eq!(text_of(&set.detail_lines()), ["1 unpublished line comment"]);
         assert_eq!(set.confirm_lines(), ["1 line comment in 1 file"]);
         set.put(key("a.rs", Side::Left, 1), body("two"), &sha('a'))
             .expect("put");
         set.put(key("b.rs", Side::Right, 1), body("three"), &sha('a'))
             .expect("put");
-        assert_eq!(text(set.detail_lines()), ["3 unpublished line comments"]);
+        assert_eq!(
+            text_of(&set.detail_lines()),
+            ["3 unpublished line comments"]
+        );
         assert_eq!(set.confirm_lines(), ["3 line comments in 2 files"]);
     }
 

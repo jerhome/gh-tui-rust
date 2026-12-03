@@ -120,13 +120,29 @@ async fn r_in_the_diff_shows_the_banner_with_the_plural_and_reads_the_old_commen
         "that is b.rs: {screen}"
     );
     assert!(!screen.contains("Not published yet"), "{screen}");
-    assert!(!screen.contains('■'), "no mark under a line: {screen}");
+    // No mark on the lines themselves (the file list keeps its own count mark).
+    for text in ["+added", "-removed", " context", " tail"] {
+        let row = screen.lines().find(|l| l.contains(text)).expect(text);
+        assert!(!row.contains('■'), "no mark on {text:?}: {screen}");
+    }
+    assert!(
+        screen.contains("■2 a.rs"),
+        "the list keeps its count: {screen}"
+    );
     // The other file has its own.
     app.press(KeyCode::Char('n'));
     app.wait_for("+new line").await;
     let screen = app.screen();
     assert!(screen.contains("Written on 1111111, line 11:"), "{screen}");
     assert!(screen.contains("      in the other file"), "{screen}");
+    // Back on the detail, which was not reloaded since the Diff did: the banner is there in the plural too.
+    app.press(KeyCode::Esc);
+    app.wait_for("3 unpublished line comments").await;
+    let screen = app.screen();
+    assert!(
+        screen.contains("The PR changed since you wrote 3 line comments."),
+        "{screen}"
+    );
     app.assert_no_write();
 }
 

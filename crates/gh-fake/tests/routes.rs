@@ -2374,22 +2374,10 @@ fn push_keeps_the_old_head_and_files_and_makes_published_line_comments_outdated(
     pull.head_sha = SHA_OK.to_owned();
     let old_files = vec![PullFile::modified("src/old.rs", "@@ -1 +1 @@\n-a\n+b")];
     pull.files = old_files.clone();
-    let comment = |id: u64, line: Option<u32>| PullReviewComment {
-        id,
-        review_id: Some(1),
-        in_reply_to_id: None,
-        author: Some("carol".into()),
-        body: "remark".into(),
-        path: "src/old.rs".into(),
-        subject_type: SubjectType::Line,
-        side: Side::Right,
-        line,
-        original_line: Some(1),
-        commit_id: SHA_OK.to_owned(),
-        original_commit_id: SHA_OK.to_owned(),
-        created_at: NOW.to_owned(),
-    };
-    pull.line_comments = vec![comment(1, Some(1)), comment(2, None)];
+    pull.line_comments = vec![
+        line_comment(1, Some(1), Some(1)),
+        line_comment(2, Some(1), None),
+    ];
     pull.push(NEW_SHA, new_files());
     assert_eq!(pull.head_sha, NEW_SHA);
     assert_eq!(pull.files, new_files());
@@ -2402,7 +2390,7 @@ fn push_keeps_the_old_head_and_files_and_makes_published_line_comments_outdated(
     );
     let lines: Vec<_> = pull.line_comments.iter().map(|c| c.line).collect();
     assert_eq!(lines, [None, None], "every Line comment is Outdated");
-    assert_eq!(pull.line_comments[0].original_line, Some(1), "kept");
+    assert_eq!(pull.line_comments[0].original_line, Some(3), "kept");
     assert_eq!(pull.line_comments[0].commit_id, SHA_OK, "kept");
 }
 
@@ -2424,24 +2412,10 @@ fn two_pushes_keep_the_heads_oldest_first_and_a_force_push_drops_only_the_curren
 #[test]
 fn force_push_makes_published_line_comments_outdated_too() {
     let mut pull = Pull::new("alice", "notes", 1, "One", "bob");
-    pull.line_comments = vec![PullReviewComment {
-        id: 1,
-        review_id: None,
-        in_reply_to_id: None,
-        author: None,
-        body: "x".into(),
-        path: "a".into(),
-        subject_type: SubjectType::Line,
-        side: Side::Left,
-        line: Some(4),
-        original_line: Some(4),
-        commit_id: pull.head_sha.clone(),
-        original_commit_id: pull.head_sha.clone(),
-        created_at: NOW.to_owned(),
-    }];
+    pull.line_comments = vec![line_comment(1, None, Some(4))];
     pull.force_push(NEW_SHA, Vec::new());
     assert_eq!(pull.line_comments[0].line, None);
-    assert_eq!(pull.line_comments[0].original_line, Some(4));
+    assert_eq!(pull.line_comments[0].original_line, Some(3), "kept");
 }
 
 #[tokio::test]
@@ -2465,7 +2439,7 @@ async fn a_review_on_the_old_commit_passes_after_push_and_gets_422_after_force_p
             .unwrap()
             .force_push(&other, new_files());
     });
-    // The head before the force-push (NEW_SHA) is gone, and so is nothing else: SHA_OK stays from the push.
+    // Only the head before the force-push (NEW_SHA) is dropped; SHA_OK, kept by the push, still passes.
     let errors = review_errors(
         &fake,
         R1,

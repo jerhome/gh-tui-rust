@@ -238,13 +238,6 @@ impl UnpublishedSet {
     }
 
     /// Comments on `path` (any side).
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "ADR 0004: read by the file list of the Diff, T5 (#19)"
-        )
-    )]
     pub(crate) fn count_in(&self, path: &str) -> usize {
         self.0
             .borrow()
@@ -298,13 +291,6 @@ impl UnpublishedSet {
     /// The comments of `path` to draw under their lines: empty unless `head` is `Some` and equals
     /// [`UnpublishedSet::commit`] (comments of another version are not placed on this one; the banner counts
     /// them). Sorted by side, line. Texts as typed: the caller cleans them when drawing.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "ADR 0004: drawn under their lines by the Diff, T5 (#19)"
-        )
-    )]
     pub(crate) fn in_file(
         &self,
         path: &str,

@@ -176,6 +176,28 @@ const LINE_REVIEW_REFUSED: &str = "GitHub refused the review (422). A commented 
      started a review on the website (pending review): press Esc, then r to refresh. Your line comments are kept (go \
      back to the PR list to discard them); the text comes back when you open the review again.";
 
+/// What a published Review says it sent (ADR 0004 § 6): its Verdict and `lines` Line comments, each when present
+/// (`Approve`, `Approve, 2 line comments`, `1 line comment`).
+fn review_done(verdict: Option<Verdict>, lines: usize) -> String {
+    let verdict = match verdict {
+        Some(Verdict::Approve) => Some("Approve"),
+        Some(Verdict::RequestChanges) => Some("Request changes"),
+        None => None,
+    };
+    let lines = match lines {
+        0 => None,
+        1 => Some("1 line comment".to_owned()),
+        n => Some(format!("{n} line comments")),
+    };
+    match (verdict, lines) {
+        (Some(verdict), Some(lines)) => format!("{verdict}, {lines}"),
+        (Some(verdict), None) => verdict.to_owned(),
+        (None, Some(lines)) => lines,
+        // A Review with neither is not sent (a blank text without Verdict is refused); say what it was.
+        (None, None) => "no verdict, no line comment".to_owned(),
+    }
+}
+
 /// `<path>:<line>`, or `<path>:<line> (removed line)` on the left side; the path cleaned.
 fn line_label(key: &LineKey) -> String {
     let removed = if key.side == gh_client::Side::Left {
@@ -678,9 +700,8 @@ impl View for ComposeScreen {
                 // Published: the Line comments sent with it are no longer unpublished.
                 self.unpublished.clear();
                 let what = match self.kind {
-                    Kind::Review(Some(Verdict::RequestChanges)) => "Request changes".to_owned(),
-                    Kind::Review(None) if self.sent == 1 => "1 line comment".to_owned(),
-                    Kind::Review(None) => format!("{} line comments", self.sent),
+                    Kind::Review(verdict) => review_done(verdict, self.sent),
+                    // Cannot happen (only a Review is answered by `ReviewPosted`).
                     _ => "Approve".to_owned(),
                 };
                 shared.notify(Notice::Info(format!("Review published: {what}.")));
@@ -1257,6 +1278,24 @@ mod tests {
             ))
         );
         assert_eq!(set.len(), 1);
+    }
+
+    #[test]
+    fn a_published_review_says_its_verdict_and_its_line_comments() {
+        let approve = Some(Verdict::Approve);
+        let changes = Some(Verdict::RequestChanges);
+        for (verdict, lines, said) in [
+            (approve, 0, "Approve"),
+            (approve, 1, "Approve, 1 line comment"),
+            (approve, 2, "Approve, 2 line comments"),
+            (changes, 0, "Request changes"),
+            (changes, 1, "Request changes, 1 line comment"),
+            (changes, 12, "Request changes, 12 line comments"),
+            (None, 1, "1 line comment"),
+            (None, 3, "3 line comments"),
+        ] {
+            assert_eq!(review_done(verdict, lines), said, "{verdict:?} {lines}");
+        }
     }
 
     #[test]

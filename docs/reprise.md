@@ -1,6 +1,6 @@
 # Point de reprise (versionné)
 
-Mis à jour le 2026-12-03 19:18.
+Mis à jour le 2026-12-03 19:25.
 
 ## État
 
@@ -19,6 +19,13 @@ Mis à jour le 2026-12-03 19:18.
   c Comment, confirmation, publication sur le faux).
 
 ## Prochaine action
+
+**2026-12-03 19:25 : #22 (T8) FERMÉ, fusionné dans `main` : vague 5 finie.** Bandeau « The PR changed since you wrote… »
+sur le détail et le Diff, anciens Line comments relus en lecture seule, `s` publie sur l'ancien commit, `force_push`
+→ 422 ; `Pull::push` / `force_push` dans le faux. `qa` OK (701 ×2, mutations sur OVH), relectures OK après
+corrections ; note de #22 dans l'ADR. **Prochaine action (par l'utilisateur)** : `/mattpocock-skills:implement #24`
+(T10 : aide, README, guide d'essai 0.2). En parallèle possible (session principale) : aides de test copiées → `tests/support/`
+(notes de #20 et #22) ; `UnpublishedSet::files` sans lecteur à retirer en fin de 0.2.
 
 **2026-12-03 19:18 : #21 (T7) FERMÉ, fusionné dans `main`.** Question `Discard <n> unpublished line comments? y / n` sur `q`
 et sur le retour depuis le détail ; `qa` OK (OVH), relectures OK (mineurs corrigés, doublon avec T6 réglé) ; note de

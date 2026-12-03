@@ -176,14 +176,22 @@ const LINE_REVIEW_REFUSED: &str = "GitHub refused the review (422). A commented 
      started a review on the website (pending review): press Esc, then r to refresh. Your line comments are kept (go \
      back to the PR list to discard them); the text comes back when you open the review again.";
 
+/// The words of a Verdict: the confirmation, the title and the notice of a Review.
+fn verdict_label(verdict: Verdict) -> &'static str {
+    match verdict {
+        Verdict::Approve => "Approve",
+        Verdict::RequestChanges => "Request changes",
+    }
+}
+
 /// What a published Review says it sent (ADR 0004 § 6): its Verdict and `lines` Line comments, each when present
 /// (`Approve`, `Approve, 2 line comments`, `1 line comment`).
 fn review_done(verdict: Option<Verdict>, lines: usize) -> String {
-    let verdict = match verdict {
-        Some(Verdict::Approve) => Some("Approve"),
-        Some(Verdict::RequestChanges) => Some("Request changes"),
-        None => None,
-    };
+    let verdict = verdict.map(verdict_label);
+    debug_assert!(
+        verdict.is_some() || lines > 0,
+        "a Review without Verdict carries Line comments (`s` is offered only when the set is not empty)"
+    );
     let lines = match lines {
         0 => None,
         1 => Some("1 line comment".to_owned()),
@@ -193,8 +201,8 @@ fn review_done(verdict: Option<Verdict>, lines: usize) -> String {
         (Some(verdict), Some(lines)) => format!("{verdict}, {lines}"),
         (Some(verdict), None) => verdict.to_owned(),
         (None, Some(lines)) => lines,
-        // A Review with neither is not sent (a blank text without Verdict is refused); say what it was.
-        (None, None) => "no verdict, no line comment".to_owned(),
+        // Cannot happen (see the `debug_assert`): the text of the code before this change.
+        (None, None) => "0 line comments".to_owned(),
     }
 }
 
@@ -587,11 +595,10 @@ impl ComposeScreen {
             .map(|row| Line::from(format!(" {row}")).bold())
             .collect();
         if let Kind::Review(verdict) = self.kind {
-            lines.push(Line::from(match verdict {
-                Some(Verdict::Approve) => " Verdict: Approve",
-                Some(Verdict::RequestChanges) => " Verdict: Request changes",
-                None => " Verdict: none",
-            }));
+            lines.push(Line::from(format!(
+                " Verdict: {}",
+                verdict.map_or("none", verdict_label)
+            )));
             // What else the Review publishes: every Unpublished line comment of the PR.
             lines.extend(
                 self.unpublished
@@ -639,11 +646,9 @@ impl View for ComposeScreen {
     fn title(&self) -> String {
         let what = match (self.kind, &self.key) {
             (Kind::Comment, _) => "Comment".to_owned(),
-            (Kind::Review(Some(Verdict::Approve)), _) => "Review: Approve".to_owned(),
-            (Kind::Review(Some(Verdict::RequestChanges)), _) => {
-                "Review: Request changes".to_owned()
+            (Kind::Review(verdict), _) => {
+                format!("Review: {}", verdict.map_or("no verdict", verdict_label))
             }
-            (Kind::Review(None), _) => "Review: no verdict".to_owned(),
             (Kind::LineComment, Some(key)) => format!("Line comment · {}", line_label(key)),
             (Kind::LineComment, None) => "Line comment".to_owned(),
         };
@@ -699,12 +704,15 @@ impl View for ComposeScreen {
             Outcome::ReviewPosted(Ok(_)) => {
                 // Published: the Line comments sent with it are no longer unpublished.
                 self.unpublished.clear();
-                let what = match self.kind {
-                    Kind::Review(verdict) => review_done(verdict, self.sent),
+                let Kind::Review(verdict) = self.kind else {
                     // Cannot happen (only a Review is answered by `ReviewPosted`).
-                    _ => "Approve".to_owned(),
+                    debug_assert!(false, "a ReviewPosted answers a Review");
+                    return Some(outcome);
                 };
-                shared.notify(Notice::Info(format!("Review published: {what}.")));
+                shared.notify(Notice::Info(format!(
+                    "Review published: {}.",
+                    review_done(verdict, self.sent)
+                )));
                 shared.pop(Some(Signal::Published));
             }
             Outcome::CommentPosted(Err(error)) | Outcome::ReviewPosted(Err(error))

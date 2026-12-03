@@ -941,6 +941,12 @@ détail) et part avec la Review. Écart accepté (cas rare, rien n'est perdu) ; 
 (T10), piste : une rangée `<n> unpublished line comments not shown.`. `Row::Stale` est coupée avec `…` dès T5
 (`diff.rs` était dans ce lot).
 
+**Note de #20 (2026-12-03, T6, session principale)** : T6 n'a ajouté que la notice de succès avec le compte
+(`review_done`) et un libellé unique du Verdict (`verdict_label`) ; l'envoi venait de T4. Le test des échecs 500 et
+422 avec Line comments (`tests/review_line_comments.rs`) fait doublon avec ceux de T7 (`tests/discard.rs`) : à
+dédoublonner à la fusion de T7. Les aides de test copiées de `tests/line_comment.rs` et `tests/review.rs` (patchs,
+`pull_by`, `keep_line_comment`, `fail_once`…) vont dans `tests/support/` après la vague 5 (session principale).
+
 ## Risques
 
 | Risque | Déclencheur | Détection | Parade | Retour arrière |

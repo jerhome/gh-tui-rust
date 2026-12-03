@@ -984,6 +984,33 @@ mod tests {
     }
 
     #[test]
+    fn the_help_offers_s_and_it_triggers_the_submit_without_a_verdict() {
+        let rows = keys::help_rows(&TABLE);
+        let submit = rows
+            .iter()
+            .find(|row| row.label == "s")
+            .expect("a row for s");
+        assert_eq!(submit.what, "Submit review");
+        let press = |code, modifiers| keys::lookup(&TABLE, KeyEvent::new(code, modifiers));
+        assert!(matches!(
+            press(KeyCode::Char('s'), KeyModifiers::NONE),
+            Some(Action::Submit)
+        ));
+        // `Ctrl-S` is not a key of this screen.
+        assert!(press(KeyCode::Char('s'), KeyModifiers::CONTROL).is_none());
+    }
+
+    #[test]
+    fn the_table_binds_no_key_twice_and_its_help_fits_with_the_global_rows() {
+        assert!(!keys::binds_a_key_twice(&TABLE));
+        let mut rows = keys::help_rows(&TABLE);
+        rows.extend(keys::help_rows(&keys::GLOBAL));
+        for row in rows {
+            assert!(keys::help_row_fits(&row), "{row:?}");
+        }
+    }
+
+    #[test]
     fn every_help_row_fits_the_help_box() {
         for row in keys::help_rows(&TABLE) {
             assert!(row.label.chars().count() <= 8, "{row:?}");

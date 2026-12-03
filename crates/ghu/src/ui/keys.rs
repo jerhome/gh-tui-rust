@@ -57,6 +57,22 @@ pub(crate) fn uses_reserved_key<A>(table: &[Binding<A>]) -> bool {
     })
 }
 
+/// `true` if two rows of `table` bind the same key (the later one could never be reached).
+#[cfg(test)]
+pub(crate) fn binds_a_key_twice<A>(table: &[Binding<A>]) -> bool {
+    let all: Vec<_> = table.iter().flat_map(|binding| binding.keys).collect();
+    all.iter()
+        .enumerate()
+        .any(|(at, key)| all[..at].contains(key))
+}
+
+/// `true` if the row fits the help box as `render.rs` draws it: 36 columns, 2 for the border, then a space, the
+/// label padded to 8 columns and the text (so the text has 25 columns, not the 26 of the rule written in ADR 0004).
+#[cfg(test)]
+pub(crate) fn help_row_fits(row: &HelpRow) -> bool {
+    row.label.chars().count() <= 8 && 1 + 8 + row.what.chars().count() <= 36 - 2
+}
+
 /// Global actions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Global {
@@ -139,6 +155,60 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn a_key_bound_twice_is_detected() {
+        let twice = [
+            Binding {
+                label: "r",
+                what: "Refresh",
+                action: (),
+                keys: &[(KeyCode::Char('r'), KeyModifiers::NONE)],
+            },
+            Binding {
+                label: "x",
+                what: "Other",
+                action: (),
+                keys: &[
+                    (KeyCode::Char('x'), KeyModifiers::NONE),
+                    (KeyCode::Char('r'), KeyModifiers::NONE),
+                ],
+            },
+        ];
+        assert!(binds_a_key_twice(&twice));
+        assert!(!binds_a_key_twice(&twice[..1]));
+        // The same character with another modifier is another key.
+        assert!(!binds_a_key_twice(&[
+            Binding {
+                label: "s",
+                what: "A",
+                action: (),
+                keys: &[(KeyCode::Char('s'), KeyModifiers::NONE)],
+            },
+            Binding {
+                label: "Ctrl-S",
+                what: "B",
+                action: (),
+                keys: &[(KeyCode::Char('s'), KeyModifiers::CONTROL)],
+            },
+        ]));
+        assert!(!binds_a_key_twice(&GLOBAL));
+    }
+
+    #[test]
+    fn the_help_box_width_is_counted_with_its_border_and_label_column() {
+        let row = |label, what| HelpRow { label, what };
+        // 25 and 26 characters.
+        assert!(help_row_fits(&row("12345678", "abcdefghijklmnopqrstuvwxy")));
+        assert!(!help_row_fits(&row(
+            "12345678",
+            "abcdefghijklmnopqrstuvwxyz"
+        )));
+        assert!(!help_row_fits(&row("123456789", "a")));
+        for row in help_rows(&GLOBAL) {
+            assert!(help_row_fits(&row), "{row:?}");
+        }
     }
 
     #[test]

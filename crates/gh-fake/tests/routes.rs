@@ -2361,3 +2361,124 @@ async fn demo_state_has_published_line_comments() {
     assert_eq!(head, format!("{:040x}", 1));
     assert_eq!(list[4]["original_commit_id"], head);
 }
+
+const NEW_SHA: &str = "fedcba9876543210fedcba9876543210fedcba98";
+
+fn new_files() -> Vec<PullFile> {
+    vec![PullFile::modified("src/new.rs", "@@ -1 +1 @@\n-x\n+y")]
+}
+
+#[test]
+fn push_keeps_the_old_head_and_files_and_makes_published_line_comments_outdated() {
+    let mut pull = Pull::new("alice", "notes", 1, "One", "bob");
+    pull.head_sha = SHA_OK.to_owned();
+    let old_files = vec![PullFile::modified("src/old.rs", "@@ -1 +1 @@\n-a\n+b")];
+    pull.files = old_files.clone();
+    let comment = |id: u64, line: Option<u32>| PullReviewComment {
+        id,
+        review_id: Some(1),
+        in_reply_to_id: None,
+        author: Some("carol".into()),
+        body: "remark".into(),
+        path: "src/old.rs".into(),
+        subject_type: SubjectType::Line,
+        side: Side::Right,
+        line,
+        original_line: Some(1),
+        commit_id: SHA_OK.to_owned(),
+        original_commit_id: SHA_OK.to_owned(),
+        created_at: NOW.to_owned(),
+    };
+    pull.line_comments = vec![comment(1, Some(1)), comment(2, None)];
+    pull.push(NEW_SHA, new_files());
+    assert_eq!(pull.head_sha, NEW_SHA);
+    assert_eq!(pull.files, new_files());
+    assert_eq!(
+        pull.previous_heads,
+        vec![PullHead {
+            sha: SHA_OK.to_owned(),
+            files: old_files
+        }]
+    );
+    let lines: Vec<_> = pull.line_comments.iter().map(|c| c.line).collect();
+    assert_eq!(lines, [None, None], "every Line comment is Outdated");
+    assert_eq!(pull.line_comments[0].original_line, Some(1), "kept");
+    assert_eq!(pull.line_comments[0].commit_id, SHA_OK, "kept");
+}
+
+#[test]
+fn two_pushes_keep_the_heads_oldest_first_and_a_force_push_drops_only_the_current_one() {
+    let mut pull = Pull::new("alice", "notes", 1, "One", "bob");
+    let first = pull.head_sha.clone();
+    pull.push(&"2".repeat(40), Vec::new());
+    pull.push(&"3".repeat(40), Vec::new());
+    let shas: Vec<_> = pull.previous_heads.iter().map(|h| h.sha.clone()).collect();
+    assert_eq!(shas, [first.clone(), "2".repeat(40)]);
+    pull.force_push(&"4".repeat(40), new_files());
+    assert_eq!(pull.head_sha, "4".repeat(40));
+    assert_eq!(pull.files, new_files());
+    let shas: Vec<_> = pull.previous_heads.iter().map(|h| h.sha.clone()).collect();
+    assert_eq!(shas, [first, "2".repeat(40)], "the head before is not kept");
+}
+
+#[test]
+fn force_push_makes_published_line_comments_outdated_too() {
+    let mut pull = Pull::new("alice", "notes", 1, "One", "bob");
+    pull.line_comments = vec![PullReviewComment {
+        id: 1,
+        review_id: None,
+        in_reply_to_id: None,
+        author: None,
+        body: "x".into(),
+        path: "a".into(),
+        subject_type: SubjectType::Line,
+        side: Side::Left,
+        line: Some(4),
+        original_line: Some(4),
+        commit_id: pull.head_sha.clone(),
+        original_commit_id: pull.head_sha.clone(),
+        created_at: NOW.to_owned(),
+    }];
+    pull.force_push(NEW_SHA, Vec::new());
+    assert_eq!(pull.line_comments[0].line, None);
+    assert_eq!(pull.line_comments[0].original_line, Some(4));
+}
+
+#[tokio::test]
+async fn a_review_on_the_old_commit_passes_after_push_and_gets_422_after_force_push() {
+    let fake = adr_fake().await;
+    fake.with_state(|s| {
+        let one = s.pull_mut("alice", "notes", 1).unwrap();
+        one.reviews.clear();
+        one.push(NEW_SHA, new_files());
+    });
+    let on_old = json!({"event": "COMMENT", "body": "late", "commit_id": SHA_OK});
+    let resp = post(&fake, R1, &on_old).await;
+    assert_eq!(
+        resp.status(),
+        StatusCode::OK,
+        "the old commit is still part of the PR"
+    );
+    let other = "5".repeat(40);
+    fake.with_state(|s| {
+        s.pull_mut("alice", "notes", 1)
+            .unwrap()
+            .force_push(&other, new_files());
+    });
+    // The head before the force-push (NEW_SHA) is gone, and so is nothing else: SHA_OK stays from the push.
+    let errors = review_errors(
+        &fake,
+        R1,
+        json!({"event": "COMMENT", "body": "x", "commit_id": NEW_SHA}),
+    )
+    .await;
+    assert_eq!(errors, ["commit_id is not part of the pull request"]);
+    let resp = post(&fake, R1, &on_old).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let json: Value = authed(&fake, "/repos/alice/notes/pulls/1")
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(json["head"]["sha"], other.as_str());
+}
